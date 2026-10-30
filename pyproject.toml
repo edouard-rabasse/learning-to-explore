@@ -1,0 +1,28 @@
+[project]
+name = "aa228"
+version = "0.1.0"
+description = "AA228 final project: decision making under uncertainty"
+readme = "README.md"
+authors = [
+    { name = "Edouard Rabasse", email = "rabasse.edouard@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "torch>=2.15.0",
+    "tqdm>=4.70.1",
+]
+
+[project.scripts]
+aa228 = "aa228.evaluate:main"
+
+[build-system]
+requires = ["uv_build>=0.12.18,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "pytest>=9.2.0",
+]
