@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from aa228.pomdp import POMDP
+from l2e.pomdp import POMDP
 
 
 class Agent(ABC):
@@ -33,3 +33,10 @@ class RandomAgent(Agent):
     def act(self):
         actions = self.pomdp.actions
         return actions[self.rng.integers(len(actions))]
+
+
+class BanditOracleAgent(Agent):
+    """Cheats by reading the hidden theta: an upper bound for any bandit agent."""
+
+    def act(self):
+        return int(np.argmax(self.pomdp.state))

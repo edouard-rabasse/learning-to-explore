@@ -1,6 +1,6 @@
 import numpy as np
 
-from aa228.pomdp import POMDP
+from l2e.pomdp import POMDP
 
 
 class BernoulliBandit(POMDP):
@@ -21,8 +21,8 @@ class BernoulliBandit(POMDP):
         self.actions = list(range(len(self.alphas)))
         self.horizon = horizon
 
-    def sample_initial_state(self) -> np.ndarray:
-        return self.rng.beta(self.alphas, self.betas)
+    def sample_initial_state(self, rng) -> np.ndarray:
+        return rng.beta(self.alphas, self.betas)
 
     def transition(self, s, a):
         return [(s, 1.0)]

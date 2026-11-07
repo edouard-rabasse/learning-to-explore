@@ -22,8 +22,8 @@ class POMDP(ABC):
         self.rng = np.random.default_rng(seed)
 
     @abstractmethod
-    def sample_initial_state(self) -> Any:
-        """Sample s ~ b0."""
+    def sample_initial_state(self, rng: np.random.Generator) -> Any:
+        """Sample s ~ b0. Takes its own rng so the tasks don't depend on the simulator's seed."""
 
     @abstractmethod
     def transition(self, s, a) -> Distribution:

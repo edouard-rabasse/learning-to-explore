@@ -1,0 +1,15 @@
+defaults:
+  - env: bandit
+  - agent: random
+  - _self_
+
+n_episodes: 10000
+task_seed: 0  # draws the initial states (thetas): keep it fixed to compare agents on the same tasks
+seed: 0       # everything else: simulator and agents
+
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d_%H-%M-%S}_${hydra:runtime.choices.agent}
+  sweep:
+    dir: multirun/${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra:job.override_dirname}

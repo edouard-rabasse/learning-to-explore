@@ -42,19 +42,27 @@ This creates `.venv/` with the Python version in `.python-version` (uv downloads
 
 ## 3. Run code
 
-Run anything through `uv run` so it uses the project environment, with no manual activation needed:
+**With `uv run`** (no activation needed, and it syncs the environment first if `pyproject.toml` or `uv.lock` changed):
 
 ```bash
+uv run l2e                       # evaluate an agent (src/l2e/evaluate.py:main), see "Experiments" below
 uv run python path/to/script.py
-uv run aa228              # compare agents (src/aa228/evaluate.py:main)
-uv run pytest             # run the tests
+uv run pytest                    # run the tests
 ```
 
-If you'd rather activate the venv yourself:
+**The traditional way**, activating the virtual environment once per terminal:
 
 ```bash
-source .venv/bin/activate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+l2e agent=oracle                 # same as: python -m l2e.evaluate agent=oracle
+python path/to/script.py
+pytest
+deactivate                       # leave the environment
 ```
+
+After activation, `python` is the project's Python with all dependencies, and `l2e` is importable from anywhere (the project is installed in editable mode, so code changes apply immediately). Unlike `uv run`, it does not sync for you: run `uv sync` after pulling dependency changes.
+
+To use the environment in VS Code (including notebooks), select `.venv/bin/python` as the interpreter: `Cmd+Shift+P`, then "Python: Select Interpreter".
 
 ## 4. Add or remove packages
 
@@ -78,12 +86,17 @@ uv tree                      # show the dependency tree
 ## Project layout
 
 ```
-src/aa228/
+src/l2e/
   pomdp.py          # POMDP base class: model (S, A, O, T, R, Z, gamma, b0) + simulator
   bandit.py         # Bernoulli bandit with Beta priors, as a POMDP
   agents.py         # Agent interface (policy over beliefs) and agents
-  evaluate.py       # play games, compare agents
+  evaluate.py       # play episodes, evaluate an agent (Hydra entry point)
+conf/               # Hydra configs
+  evaluate.yaml     # top-level config: defaults, number of episodes, seeds
+  env/              # one YAML per environment
+  agent/            # one YAML per agent
 tests/              # pytest tests
+outputs/, multirun/ # Hydra run outputs (not committed)
 pyproject.toml      # project metadata and dependencies
 uv.lock             # locked dependency versions (commit this)
 ```
@@ -92,9 +105,9 @@ uv.lock             # locked dependency versions (commit this)
 
 Two interfaces, and one loop that connects them:
 
-- **`POMDP`** ([pomdp.py](src/aa228/pomdp.py)) is the problem. It holds the full model (states, actions, observations, `transition` T, `observation` Z, `reward` R, `discount`, `horizon`, and `sample_initial_state` for the initial belief b0) and a simulator (`reset(state)`, then `step(action) -> (obs, reward, done)`).
-- **`Agent`** ([agents.py](src/aa228/agents.py)) is a policy. `reset(pomdp)` starts a new episode and gives the agent the model, `act()` picks an action from the agent's belief (or history), and `update(action, obs, reward)` updates that belief.
-- **`play` / `evaluate`** ([evaluate.py](src/aa228/evaluate.py)) run the loop below for any agent and any POMDP:
+- **`POMDP`** ([pomdp.py](src/l2e/pomdp.py)) is the problem. It holds the full model (states, actions, observations, `transition` T, `observation` Z, `reward` R, `discount`, `horizon`, and `sample_initial_state` for the initial belief b0) and a simulator (`reset(state)`, then `step(action) -> (obs, reward, done)`).
+- **`Agent`** ([agents.py](src/l2e/agents.py)) is a policy. `reset(pomdp)` starts a new episode and gives the agent the model, `act()` picks an action from the agent's belief (or history), and `update(action, obs, reward)` updates that belief.
+- **`play` / `evaluate`** ([evaluate.py](src/l2e/evaluate.py)) run the loop below for any agent and any POMDP:
 
 ```
 pomdp.reset(s0); agent.reset(pomdp)
@@ -106,9 +119,25 @@ repeat until done:
 
 For the bandit, the hidden state is `theta` (the payout probability of each arm), drawn from the Beta priors, so b0 is the prior and a meta-RL "task" is just an initial state. The observation is the payout, 0 or 1. All agents are evaluated on the same list of initial states so their scores are directly comparable.
 
+### Experiments (Hydra)
+
+Agents and environments are picked by config, with [Hydra](https://hydra.cc). Each YAML in `conf/agent/` and `conf/env/` names a class with `_target_` and lists its constructor arguments; Hydra builds the object. Any value can be overridden from the command line:
+
+```bash
+uv run l2e                                   # defaults: env=bandit, agent=random
+uv run l2e agent=oracle env.horizon=40       # pick an agent, change a parameter
+uv run l2e 'env.alphas=[5,1]' 'env.betas=[1,1]'  # asymmetric priors (quote lists in zsh)
+uv run l2e -m agent=fixed,random,oracle env.horizon=10,20 seed=0,1,2  # sweep: all combinations
+uv run l2e --cfg job                         # print the composed config without running
+```
+
+Each run writes to its own directory: `outputs/<date>_<agent>/` for a single run, `multirun/<date>/<overrides>/` for a sweep. It contains `results.npz` (the reward of every step of every episode, and the initial states), the log, and `.hydra/config.yaml` with the exact config used, so any result can be rerun.
+
+There are two seeds. `task_seed` draws the initial states (the `theta`s): keep it fixed when comparing agents, so they all play the same tasks. `seed` drives everything else (the simulator and the agents): vary it to get error bars.
+
 ### Adding an agent
 
-Subclass `Agent`, keep its belief as attributes, and add it to the `agents` dict in `evaluate.main`. Nothing else changes. For example, a greedy agent whose belief is the win and loss counts:
+Subclass `Agent`, keep its belief as attributes, and add a YAML in `conf/agent/`. Nothing else changes, and `tests/test_configs.py` automatically checks that every agent config runs on every environment. For example, a greedy agent whose belief is the win and loss counts:
 
 ```python
 class GreedyAgent(Agent):
@@ -127,19 +156,27 @@ class GreedyAgent(Agent):
         self.losses[action] += 1 - obs
 ```
 
+with `conf/agent/greedy.yaml`:
+
+```yaml
+_target_: l2e.agents.GreedyAgent
+```
+
+Then `uv run l2e agent=greedy`. If the agent has parameters, list them in the YAML (an agent that uses randomness should take `seed: ${seed}`, like `random.yaml`).
+
 An agent that only uses `pomdp.actions` works on any POMDP. One that reads `pomdp.alphas` is bandit-specific, which is fine for bandit baselines.
 
 ### Adding an environment
 
-Subclass `POMDP`: set `states` (or `None` if continuous), `actions`, `observations`, `horizon`, and implement `sample_initial_state`, `transition`, `observation` and `reward`. The default `generate(s, a)` samples from these explicit models. Override it when sampling directly is faster, or when the received reward is random rather than its expectation (the bandit does both). Override `is_terminal` if episodes can end before the horizon.
+Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: ${seed}`). Set `states` (or `None` if continuous), `actions`, `observations`, `horizon`, and implement `sample_initial_state(rng)`, `transition`, `observation` and `reward`. `sample_initial_state` must use the `rng` it is given, not `self.rng`, so the tasks only depend on `task_seed`. The default `generate(s, a)` samples from these explicit models. Override it when sampling directly is faster, or when the received reward is random rather than its expectation (the bandit does both). Override `is_terminal` if episodes can end before the horizon.
 
 ### Planned pieces and where they go
 
 - **Baselines (greedy, Thompson sampling, UCB1):** agents in `agents.py`, like the example above.
 - **Exact Bayes-optimal policy:** in `dp.py`. Write the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, fully observed, win probability = posterior mean), solve it by backward induction, and wrap the resulting table in an agent that tracks its counts in `update` and looks up its action in `act`. The agent then plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. Keep the solver generic over finite-horizon MDPs, and test it (state count = 10,626 for H = 20, brute force for small H).
-- **RL² agent:** in `rl2.py`. The GRU network, the actor-critic training loop, and a batched (torch) version of the bandit for fast training. After training, wrap the frozen network in an `Agent` whose belief is the GRU hidden state, so it is evaluated by the same `evaluate`.
+- **RL² agent:** in `rl2.py`. The GRU network, the actor-critic training loop, and a batched (torch) version of the bandit for fast training. Training gets its own Hydra entry point and config (`conf/train.yaml`, reusing `conf/env/`), and saves the weights in its run directory. After training, wrap the frozen network in an `Agent` whose belief is the GRU hidden state, with a `conf/agent/rl2.yaml` that takes the path to the weights, so it is evaluated by the same `evaluate`.
 - **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
 
 ### Reproducibility
 
-Pass a `seed` to every POMDP and agent that uses randomness, and save raw results (e.g. `.npz` or CSV) separately from the plots, so figures can be regenerated and experiments rerun from the report's description.
+Every POMDP and agent that uses randomness takes `seed: ${seed}` in its YAML. Hydra saves the full config of every run, and `evaluate` saves raw results (`results.npz`), so figures are made by separate scripts that read these files, and can be regenerated without rerunning anything.

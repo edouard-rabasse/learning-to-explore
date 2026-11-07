@@ -11,3 +11,7 @@ wheels/
 
 # Proposal is kept out of the repo
 proposal/
+
+# Hydra run outputs
+outputs/
+multirun/

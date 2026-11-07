@@ -1,14 +1,15 @@
 import numpy as np
 
-from aa228.agents import FixedActionAgent
-from aa228.bandit import BernoulliBandit
-from aa228.evaluate import evaluate
-from aa228.pomdp import POMDP
+from l2e.agents import FixedActionAgent
+from l2e.bandit import BernoulliBandit
+from l2e.evaluate import evaluate
+from l2e.pomdp import POMDP
 
 
 def test_episode_lasts_horizon():
     bandit = BernoulliBandit(horizon=7, seed=0)
-    states = [bandit.sample_initial_state() for _ in range(3)]
+    rng = np.random.default_rng(0)
+    states = [bandit.sample_initial_state(rng) for _ in range(3)]
     assert evaluate(FixedActionAgent(0), bandit, states).shape == (3, 7)
 
 
