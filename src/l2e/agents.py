@@ -40,3 +40,26 @@ class BanditOracleAgent(Agent):
 
     def act(self):
         return int(np.argmax(self.pomdp.state))
+
+
+class UCB1Agent(Agent):
+    """UCB1 on the Beta posterior
+    The prior pseudo-counts
+    avoid dividing by zero, so arms need no initial pull.
+    """
+
+    def __init__(self, c=1.0):
+        self.c = c
+
+    def reset(self, pomdp):
+        super().reset(pomdp)
+        self.alpha = pomdp.alphas.copy()
+        self.beta = pomdp.betas.copy()
+
+    def act(self):
+        n = self.alpha + self.beta
+        return int(np.argmax(self.alpha / n + self.c * np.sqrt(np.log(n.sum()) / n)))
+
+    def update(self, action, obs, reward):
+        self.alpha[action] += obs
+        self.beta[action] += 1 - obs

@@ -1,0 +1,2 @@
+_target_: l2e.agents.UCB1Agent
+c: 1.0
