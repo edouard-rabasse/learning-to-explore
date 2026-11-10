@@ -63,3 +63,34 @@ class UCB1Agent(Agent):
     def update(self, action, obs, reward):
         self.alpha[action] += obs
         self.beta[action] += 1 - obs
+
+
+class EpsilonGreedyAgent(Agent):
+    """Epsilon Greedy agent. 
+    Random arm is chosen with probability epsilon
+    This probability decays over time with factor decay.
+    """
+
+    def __init__(self, epsilon=0.2, decay=1.0, seed=None):
+        self.epsilon = epsilon
+        self.decay = decay
+        self.rng = np.random.default_rng(seed)
+
+    def reset(self, pomdp):
+        super().reset(pomdp)
+        self.alpha = pomdp.alphas.copy()
+        self.beta = pomdp.betas.copy()
+
+    def act(self):
+        explore_prob = self.epsilon * self.decay ** self.pomdp.t
+        if self.rng.random() < explore_prob:
+            actions = self.pomdp.actions
+            return actions[self.rng.integers(len(actions))]
+        else:
+            mean = self.alpha / (self.alpha + self.beta)
+            return int(np.argmax(mean))
+        
+    def update(self, action, obs, reward):
+        self.alpha[action] += obs
+        self.beta[action] += 1 - obs
+
