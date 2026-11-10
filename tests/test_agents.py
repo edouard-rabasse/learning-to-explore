@@ -1,7 +1,6 @@
 import numpy as np
 
-from l2e.agents import UCB1Agent
-from l2e.agents import EpsilonGreedyAgent
+from l2e.agents import UCB1Agent, EpsilonGreedyAgent, ThompsonSamplingAgent
 from l2e.bandit import BernoulliBandit
 from l2e.evaluate import evaluate
 
@@ -47,6 +46,7 @@ def test_epsilon_greedy_without_eps_is_greedy():
     agent.reset(bandit)
     assert agent.act() == 1
 
+
 def test_epsilon_greedy_with_full_decay_is_greedy():
     bandit = BernoulliBandit(alphas=[1, 3], betas=[1, 1], horizon=2, seed=0)
     rewards = evaluate(EpsilonGreedyAgent(epsilon=1.0, decay=0.0, seed = 1), bandit, [np.array([0.2, 0.8])] * 200)
@@ -63,3 +63,23 @@ def test_epsilon_greedy_finds_best_arm():
     bandit = BernoulliBandit(horizon=200, seed=0)
     rewards = evaluate(EpsilonGreedyAgent(epsilon=0.1, decay=1.0, seed = 1), bandit, [np.array([0.2, 0.8])] * 50)
     assert rewards[:, -50:].mean() > 0.7
+
+
+def test_thompson_sampling_counts_track_observations():
+    agent = ThompsonSamplingAgent()
+    agent.reset(BernoulliBandit(alphas=[2, 1], betas=[1, 3]))
+    agent.update(0, 1, 1)
+    agent.update(1, 0, 0)
+    assert agent.alpha.tolist() == [3, 1] and agent.beta.tolist() == [1, 4]
+
+
+def test_thompson_sampling_follows_confident_posterior():
+    agent = ThompsonSamplingAgent(seed=1)
+    agent.reset(BernoulliBandit(alphas=[1000, 1], betas=[1, 1000]))
+    assert agent.act() == 0
+
+
+def test_thompson_sampling_finds_best_arm():
+    bandit = BernoulliBandit(horizon=200, seed=0)
+    rewards = evaluate(ThompsonSamplingAgent(seed = 1), bandit, [np.array([0.2, 0.8])] * 50)
+    assert rewards[:, -50:].mean() > 0.75
