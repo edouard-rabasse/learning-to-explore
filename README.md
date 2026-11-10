@@ -90,6 +90,7 @@ src/l2e/
   pomdp.py          # POMDP base class: model (S, A, O, T, R, Z, gamma, b0) + simulator
   bandit.py         # Bernoulli bandit with Beta priors, as a POMDP
   agents.py         # Agent interface (policy over beliefs) and agents
+  dp.py             # finite-horizon MDP, backward induction, Bayes-optimal bandit agent
   evaluate.py       # play episodes, evaluate an agent (Hydra entry point)
 conf/               # Hydra configs
   evaluate.yaml     # top-level config: defaults, number of episodes, seeds
@@ -172,8 +173,8 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 
 ### Planned pieces and where they go
 
-- **Baselines (greedy, Thompson sampling, UCB1):** agents in `agents.py`, like the example above.
-- **Exact Bayes-optimal policy:** in `dp.py`. Write the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, fully observed, win probability = posterior mean), solve it by backward induction, and wrap the resulting table in an agent that tracks its counts in `update` and looks up its action in `act`. The agent then plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. Keep the solver generic over finite-horizon MDPs, and test it (state count = 10,626 for H = 20, brute force for small H).
+- **Baselines (greedy, Thompson sampling, UCB1):** agents in `agents.py`, like the example above. UCB1 is done (`agent=ucb1`).
+- **Exact Bayes-optimal policy (done, `agent=bayes_optimal`):** in `dp.py`. `BanditBeliefMDP` is the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, win probability = posterior mean), `backward_induction` solves any finite-horizon `MDP` over its reachable states, and `BayesOptimalBanditAgent` solves once, tracks its counts in `update` and looks up its action in `act`. It plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. The solve takes 0.02 s for H = 20 (10,626 states), 0.7 s for H = 50, 12 s for H = 100 (4.6M states).
 - **RL² agent:** in `rl2.py`. The GRU network, the actor-critic training loop, and a batched (torch) version of the bandit for fast training. Training gets its own Hydra entry point and config (`conf/train.yaml`, reusing `conf/env/`), and saves the weights in its run directory. After training, wrap the frozen network in an `Agent` whose belief is the GRU hidden state, with a `conf/agent/rl2.yaml` that takes the path to the weights, so it is evaluated by the same `evaluate`.
 - **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
 
