@@ -1,0 +1,4 @@
+_target_: l2e.agents.EpsilonGreedyAgent
+e : 0.2 
+a : 1.0
+seed: ${seed}
