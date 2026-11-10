@@ -94,3 +94,26 @@ class EpsilonGreedyAgent(Agent):
         self.alpha[action] += obs
         self.beta[action] += 1 - obs
 
+
+class ThompsonSamplingAgent(Agent):
+    """Thompson Sampling agent. 
+    Draw a plausible theta for each arm from the posterior
+    Pull greedy option. 
+    """
+
+    def __init__(self, seed=None):
+        self.rng = np.random.default_rng(seed)
+
+    def reset(self, pomdp):
+        super().reset(pomdp)
+        self.alpha = pomdp.alphas.copy()
+        self.beta = pomdp.betas.copy()
+
+    def act(self):
+        theta_sample = self.rng.beta(self.alpha, self.beta)
+        return int(np.argmax(theta_sample))
+        
+    def update(self, action, obs, reward):
+        self.alpha[action] += obs
+        self.beta[action] += 1 - obs
+
