@@ -67,13 +67,13 @@ class UCB1Agent(Agent):
 
 class EpsilonGreedyAgent(Agent):
     """Epsilon Greedy agent. 
-    Random arm is choosen with probability e
-    This probabability decays over time with factor a. 
+    Random arm is chosen with probability epsilon
+    This probability decays over time with factor decay.
     """
 
-    def __init__(self, e=0.2, a = 1.0, seed=None):
-        self.e = e
-        self.a = a
+    def __init__(self, epsilon=0.2, decay=1.0, seed=None):
+        self.epsilon = epsilon
+        self.decay = decay
         self.rng = np.random.default_rng(seed)
 
     def reset(self, pomdp):
@@ -82,8 +82,8 @@ class EpsilonGreedyAgent(Agent):
         self.beta = pomdp.betas.copy()
 
     def act(self):
-        eps = self.e * self.a ** self.pomdp.t
-        if self.rng.random() < eps:
+        explore_prob = self.epsilon * self.decay ** self.pomdp.t
+        if self.rng.random() < explore_prob:
             actions = self.pomdp.actions
             return actions[self.rng.integers(len(actions))]
         else:
