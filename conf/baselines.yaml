@@ -1,0 +1,12 @@
+# All baselines on the same tasks: uv run l2e --config-name baselines -m
+# Extra sweeps combine with the agent list, e.g. -m env.horizon=10,20,50 seed=0,1,2
+defaults:
+  - evaluate
+  - _self_
+
+hydra:
+  sweeper:
+    params:
+      agent: random,fixed,epsilon_greedy,ucb1,thompson_sampling,bayes_optimal,oracle
+  sweep:
+    dir: multirun/${now:%Y-%m-%d_%H-%M-%S}_baselines

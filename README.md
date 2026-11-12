@@ -92,10 +92,14 @@ src/l2e/
   agents.py         # Agent interface (policy over beliefs) and agents
   dp.py             # finite-horizon MDP, backward induction, Bayes-optimal bandit agent
   evaluate.py       # play episodes, evaluate an agent (Hydra entry point)
+  report.py         # tables and figures from a directory of runs (l2e-report)
+  paper.mplstyle    # matplotlib style for paper figures
 conf/               # Hydra configs
   evaluate.yaml     # top-level config: defaults, number of episodes, seeds
+  baselines.yaml    # sweep over all baseline agents
   env/              # one YAML per environment
   agent/            # one YAML per agent
+scripts/            # standalone scripts, e.g. grid_search.py (tune the baselines' hyperparameters)
 tests/              # pytest tests
 outputs/, multirun/ # Hydra run outputs (not committed)
 pyproject.toml      # project metadata and dependencies
@@ -136,6 +140,22 @@ Each run writes to its own directory: `outputs/<date>_<agent>/` for a single run
 
 There are two seeds. `task_seed` draws the initial states (the `theta`s): keep it fixed when comparing agents, so they all play the same tasks. `seed` drives everything else (the simulator and the agents): vary it to get error bars.
 
+### Baselines, tables and figures
+
+```bash
+uv run l2e --config-name baselines -m                              # every baseline, same tasks
+uv run l2e --config-name baselines -m env.horizon=10,20,50 seed=0,1,2  # combined with other sweeps
+uv run l2e-report multirun/<date>_baselines                        # tables + figures in <dir>/report/
+```
+
+`conf/baselines.yaml` is `evaluate.yaml` plus the list of agents to sweep (add new agents there). `l2e-report` reads every `results.npz` under the directory, groups the runs by the overrides that vary (other than the agent and the seeds), and pools the seeds. Regret is paired with the oracle run on the same tasks and seeds, so its confidence intervals are much tighter than the reward's. It writes:
+
+- `results.md` (also printed) and `results.tex` (booktabs, best agent in bold): total reward and regret, mean ± 95% CI.
+- `cumulative.pdf/.png`: cumulative regret over time, one panel per setting.
+- `sweep.pdf/.png`: total regret against the swept parameter, when a single numeric one varies (e.g. the horizon).
+
+Random and fixed are left out of the figures by default (they squash the y-axis); `--hide` alone shows every agent, `--hide ucb1` hides others. `--width` sets the figure width in inches (5.5 = NeurIPS text width). The figures use `paper.mplstyle` (Times, thin axes, embedded fonts) and fixed colors per agent: add a new agent to `AGENTS` in `report.py` to give it a label and a color, otherwise it gets the next free color.
+
 ### Adding an agent
 
 Subclass `Agent`, keep its belief as attributes, and add a YAML in `conf/agent/`. Nothing else changes, and `tests/test_configs.py` automatically checks that every agent config runs on every environment. For example, a greedy agent whose belief is the win and loss counts:
@@ -173,7 +193,7 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 
 ### Planned pieces and where they go
 
-- **Baselines (greedy, Thompson sampling, UCB1):** agents in `agents.py`, like the example above. UCB1 is done (`agent=ucb1`).
+- **Baselines (done):** random, fixed arm, epsilon-greedy, UCB1, Thompson sampling and the oracle in `agents.py`, run all at once with `conf/baselines.yaml`.
 - **Exact Bayes-optimal policy (done, `agent=bayes_optimal`):** in `dp.py`. `BanditBeliefMDP` is the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, win probability = posterior mean), `backward_induction` solves any finite-horizon `MDP` over its reachable states, and `BayesOptimalBanditAgent` solves once, tracks its counts in `update` and looks up its action in `act`. It plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. The solve takes 0.02 s for H = 20 (10,626 states), 0.7 s for H = 50, 12 s for H = 100 (4.6M states).
 - **RL² agent:** in `rl2.py`. The GRU network, the actor-critic training loop, and a batched (torch) version of the bandit for fast training. Training gets its own Hydra entry point and config (`conf/train.yaml`, reusing `conf/env/`), and saves the weights in its run directory. After training, wrap the frozen network in an `Agent` whose belief is the GRU hidden state, with a `conf/agent/rl2.yaml` that takes the path to the weights, so it is evaluated by the same `evaluate`.
 - **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.

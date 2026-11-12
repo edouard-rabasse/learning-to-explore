@@ -1,0 +1,50 @@
+# Paper figures (NeurIPS-like): Times to match the body text, thin recessive chrome, embedded fonts.
+font.family: serif
+font.serif: Times New Roman, Times, STIXGeneral, DejaVu Serif
+mathtext.fontset: stix
+font.size: 8
+axes.titlesize: 8
+axes.labelsize: 8
+xtick.labelsize: 7
+ytick.labelsize: 7
+legend.fontsize: 7
+
+axes.linewidth: 0.6
+axes.edgecolor: 52514e
+axes.labelcolor: 0b0b0b
+axes.titleweight: normal
+axes.spines.top: False
+axes.spines.right: False
+axes.grid: True
+axes.grid.axis: y
+axes.axisbelow: True
+axes.xmargin: 0.02
+grid.color: e1e0d9
+grid.linewidth: 0.5
+
+xtick.color: 52514e
+ytick.color: 52514e
+xtick.labelcolor: 0b0b0b
+ytick.labelcolor: 0b0b0b
+xtick.major.width: 0.6
+ytick.major.width: 0.6
+xtick.major.size: 2.5
+ytick.major.size: 2.5
+
+lines.linewidth: 1.4
+lines.markersize: 3.5
+lines.markeredgewidth: 0.6
+lines.markeredgecolor: white
+errorbar.capsize: 1.5
+
+legend.frameon: False
+legend.handlelength: 2.2
+legend.columnspacing: 1.2
+
+figure.dpi: 150
+figure.constrained_layout.use: True
+savefig.dpi: 300
+savefig.bbox: tight
+savefig.pad_inches: 0.02
+pdf.fonttype: 42
+ps.fonttype: 42

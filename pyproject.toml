@@ -17,6 +17,7 @@ dependencies = [
 
 [project.scripts]
 l2e = "l2e.evaluate:main"
+l2e-report = "l2e.report:main"
 
 [build-system]
 requires = ["uv_build>=0.12.18,<0.13.0"]
