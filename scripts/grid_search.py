@@ -6,6 +6,8 @@ Tunes on `--task-seed` (1 by default), which must differ from the `task_seed` th
 reported on (0), otherwise picking the best of many configs biases the baselines' score down.
 Every config plays the same tasks with a freshly seeded simulator (common random numbers),
 and regret is paired with the oracle, so differences between configs are not simulator noise.
+The simulator and the agents get independent seeds derived from `--seed` (see `derive_seeds`),
+so the payouts are not correlated with the agents' random choices.
 """
 
 import argparse
@@ -15,7 +17,7 @@ import numpy as np
 
 from l2e.agents import BanditOracleAgent, EpsilonGreedyAgent, UCB1Agent
 from l2e.bandit import BernoulliBandit
-from l2e.evaluate import evaluate
+from l2e.evaluate import derive_seeds, evaluate
 
 GRIDS = {
     "epsilon_greedy": (EpsilonGreedyAgent, {"epsilon": [0.0, 0.05, 0.1, 0.2, 0.3, 0.5], "decay": [0.7, 0.85, 1.0]}),
@@ -31,12 +33,14 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
+    env_seed, agent_seed = derive_seeds(args.seed)
+
     for horizon in args.horizons:
         rng = np.random.default_rng(args.task_seed)
         states = [BernoulliBandit(horizon=horizon).sample_initial_state(rng) for _ in range(args.episodes)]
 
         def total_reward(agent):
-            return evaluate(agent, BernoulliBandit(horizon=horizon, seed=args.seed), states).sum(axis=1)
+            return evaluate(agent, BernoulliBandit(horizon=horizon, seed=env_seed), states).sum(axis=1)
 
         best = total_reward(BanditOracleAgent())
 
@@ -46,7 +50,7 @@ def main():
             for values in itertools.product(*grid.values()):
                 params = dict(zip(grid, values))
                 if "seed" in cls.__init__.__code__.co_varnames:
-                    params["seed"] = args.seed
+                    params["seed"] = agent_seed
                 regret = best - total_reward(cls(**params))
                 key = ", ".join(f"{k}={v}" for k, v in zip(grid, values))
                 scores[key] = (regret.mean(), 1.96 * regret.std() / np.sqrt(len(regret)))
