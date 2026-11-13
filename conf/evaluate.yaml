@@ -5,7 +5,9 @@ defaults:
 
 n_episodes: 10000
 task_seed: 0  # draws the initial states (thetas): keep it fixed to compare agents on the same tasks
-seed: 0       # everything else: simulator and agents
+seed: 0         # master seed: split into independent env_seed and agent_seed by split_seeds()
+env_seed: ???   # filled at runtime by split_seeds(), do not set by hand
+agent_seed: ??? # filled at runtime by split_seeds(), do not set by hand
 
 hydra:
   run:

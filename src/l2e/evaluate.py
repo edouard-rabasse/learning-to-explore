@@ -33,8 +33,17 @@ def evaluate(agent: Agent, pomdp: POMDP, initial_states) -> np.ndarray:
     return np.stack([play(agent, pomdp, s) for s in initial_states])
 
 
+def split_seeds(cfg: DictConfig) -> None:
+    """Derive independent env and agent seeds from cfg.seed (fills cfg.env_seed / cfg.agent_seed)."""
+    # Spawned children share the root entropy but differ by spawn_key, so their hashed states are independent
+    env_ss, agent_ss = np.random.SeedSequence(cfg.seed).spawn(2)
+    cfg.env_seed = int(env_ss.generate_state(1)[0])
+    cfg.agent_seed = int(agent_ss.generate_state(1)[0])
+
+
 @hydra.main(version_base=None, config_path=str(CONF), config_name="evaluate")
 def main(cfg: DictConfig) -> None:
+    split_seeds(cfg)
     pomdp = instantiate(cfg.env)
     agent = instantiate(cfg.agent)
     task_rng = np.random.default_rng(cfg.task_seed)

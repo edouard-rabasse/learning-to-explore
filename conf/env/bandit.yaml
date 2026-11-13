@@ -2,4 +2,4 @@ _target_: l2e.bandit.BernoulliBandit
 alphas: [1.0, 1.0]
 betas: [1.0, 1.0]
 horizon: 20
-seed: ${seed}
+seed: ${env_seed}
