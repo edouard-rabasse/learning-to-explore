@@ -138,7 +138,7 @@ uv run l2e --cfg job                         # print the composed config without
 
 Each run writes to its own directory: `outputs/<date>_<agent>/` for a single run, `multirun/<date>/<overrides>/` for a sweep. It contains `results.npz` (the reward of every step of every episode, and the initial states), the log, and `.hydra/config.yaml` with the exact config used, so any result can be rerun.
 
-There are two seeds. `task_seed` draws the initial states (the `theta`s): keep it fixed when comparing agents, so they all play the same tasks. `seed` drives everything else (the simulator and the agents): vary it to get error bars.
+There are two seeds. `task_seed` draws the initial states (the `theta`s): keep it fixed when comparing agents, so they all play the same tasks. `seed` drives everything else (the simulator and the agents): vary it to get error bars. It is a master seed: `split_seeds` in `evaluate.py` derives two independent seeds from it with `np.random.SeedSequence(seed).spawn(2)`, `env_seed` for the simulator and `agent_seed` for the agent, so the payouts and the agent's random choices are not correlated. Both are filled in at runtime (they are `???` in `evaluate.yaml`), so don't set them by hand: override `seed` instead.
 
 ### Baselines, tables and figures
 
@@ -183,13 +183,13 @@ with `conf/agent/greedy.yaml`:
 _target_: l2e.agents.GreedyAgent
 ```
 
-Then `uv run l2e agent=greedy`. If the agent has parameters, list them in the YAML (an agent that uses randomness should take `seed: ${seed}`, like `random.yaml`).
+Then `uv run l2e agent=greedy`. If the agent has parameters, list them in the YAML (an agent that uses randomness should take `seed: ${agent_seed}`, like `random.yaml`).
 
 An agent that only uses `pomdp.actions` works on any POMDP. One that reads `pomdp.alphas` is bandit-specific, which is fine for bandit baselines.
 
 ### Adding an environment
 
-Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: ${seed}`). Set `states` (or `None` if continuous), `actions`, `observations`, `horizon`, and implement `sample_initial_state(rng)`, `transition`, `observation` and `reward`. `sample_initial_state` must use the `rng` it is given, not `self.rng`, so the tasks only depend on `task_seed`. The default `generate(s, a)` samples from these explicit models. Override it when sampling directly is faster, or when the received reward is random rather than its expectation (the bandit does both). Override `is_terminal` if episodes can end before the horizon.
+Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: ${env_seed}`). Set `states` (or `None` if continuous), `actions`, `observations`, `horizon`, and implement `sample_initial_state(rng)`, `transition`, `observation` and `reward`. `sample_initial_state` must use the `rng` it is given, not `self.rng`, so the tasks only depend on `task_seed`. The default `generate(s, a)` samples from these explicit models. Override it when sampling directly is faster, or when the received reward is random rather than its expectation (the bandit does both). Override `is_terminal` if episodes can end before the horizon.
 
 ### Planned pieces and where they go
 
@@ -200,4 +200,4 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 
 ### Reproducibility
 
-Every POMDP and agent that uses randomness takes `seed: ${seed}` in its YAML. Hydra saves the full config of every run, and `evaluate` saves raw results (`results.npz`), so figures are made by separate scripts that read these files, and can be regenerated without rerunning anything.
+Every POMDP that uses randomness takes `seed: ${env_seed}` in its YAML, and every agent that does takes `seed: ${agent_seed}`, both derived from the master `seed` (see "Experiments" above). Code that builds the env and agent from a composed config without going through `main` (e.g. a test or a script using Hydra's `compose`) must call `split_seeds(cfg)` first. Hydra saves the full config of every run, and `evaluate` saves raw results (`results.npz`), so figures are made by separate scripts that read these files, and can be regenerated without rerunning anything.
