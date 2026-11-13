@@ -1,2 +1,2 @@
 _target_: l2e.agents.RandomAgent
-seed: ${seed}
+seed: ${agent_seed}

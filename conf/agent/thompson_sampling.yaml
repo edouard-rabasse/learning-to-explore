@@ -1,2 +1,2 @@
 _target_: l2e.agents.ThompsonSamplingAgent
-seed: ${seed}
+seed: ${agent_seed}
