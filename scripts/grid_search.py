@@ -20,8 +20,17 @@ from l2e.bandit import BernoulliBandit
 from l2e.evaluate import derive_seeds, evaluate
 
 GRIDS = {
-    "epsilon_greedy": (EpsilonGreedyAgent, {"epsilon": [0.0, 0.05, 0.1, 0.2, 0.3, 0.5], "decay": [0.7, 0.85, 1.0]}),
-    "ucb1": (UCB1Agent, {"c": [0.0, 0.1, 0.25, 0.5, 1.0, 2.0]}),
+    # Fine grid around the coarse optimum (coarse run: decay 0.7-0.85, eps <= 0.2, c in 0.1-0.25).
+    # Union of the short- and long-horizon eps ranges, so one grid serves every horizon.
+    # Decay goes below 0.7 because 0.7 was the edge of the coarse grid.
+    "epsilon_greedy": (
+        EpsilonGreedyAgent,
+        {
+            "epsilon": [0.0, 0.025, 0.05, 0.075, 0.1, 0.15, 0.2],
+            "decay": [0.5, 0.6, 0.7, 0.775, 0.85],
+        },
+    ),
+    "ucb1": (UCB1Agent, {"c": np.round(np.linspace(0.05, 0.35, 7), 3).tolist()}),
 }
 
 
