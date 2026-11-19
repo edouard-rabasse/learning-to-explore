@@ -1,4 +1,5 @@
 import numpy as np
+import torch
 
 from l2e.pomdp import POMDP
 
@@ -36,3 +37,49 @@ class BernoulliBandit(POMDP):
     def generate(self, s, a):
         payout = int(self.rng.random() < s[a])
         return s, payout, payout
+
+
+class BatchedBandit:
+    """The same Bernoulli bandit, playing many games at once in torch, for training.
+
+    Row i of theta is the hidden state of game i. Same reset / step shape as a POMDP,
+    with a batch dimension: step pulls arm actions[i] in game i.
+    """
+
+    def __init__(self, alphas, betas, horizon, discount=1.0, device="cpu", seed=None):
+        self.alphas = np.asarray(alphas, dtype=float)
+        self.betas = np.asarray(betas, dtype=float)
+        self.n_actions = len(self.alphas)
+        self.horizon = horizon
+        self.discount = discount
+        self.device = device
+        self.generator = torch.Generator(device)
+        if seed is None:
+            self.generator.seed()
+        else:
+            self.generator.manual_seed(seed)
+
+    @classmethod
+    def from_pomdp(cls, bandit: BernoulliBandit, device="cpu", seed=None) -> "BatchedBandit":
+        return cls(bandit.alphas, bandit.betas, bandit.horizon, bandit.discount, device, seed)
+
+    def sample_tasks(self, n, rng: np.random.Generator) -> torch.Tensor:
+        """n thetas from the prior, shape (n, n_actions): the same draws as n calls to
+        BernoulliBandit.sample_initial_state(rng)."""
+        theta = rng.beta(self.alphas, self.betas, size=(n, self.n_actions))
+        return torch.as_tensor(theta, dtype=torch.float32, device=self.device)
+
+    def reset(self, theta: torch.Tensor) -> None:
+        self.theta = theta
+        self.t = 0
+
+    def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, bool]:
+        """(obs, reward, done) for every game; obs and reward are both the payout."""
+        p = self.theta.gather(1, actions[:, None]).squeeze(1)
+        payout = torch.bernoulli(p, generator=self.generator)
+        self.t += 1
+        return payout, payout, self.t == self.horizon
+
+    def pseudo_regret(self, actions: torch.Tensor) -> torch.Tensor:
+        """Expected regret of each game given its actions (n, T): sum_t max(theta) - theta[a_t]."""
+        return (self.theta.max(1, keepdim=True).values - self.theta.gather(1, actions)).sum(1)
