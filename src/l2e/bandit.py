@@ -73,10 +73,13 @@ class BatchedBandit:
         self.theta = theta
         self.t = 0
 
+    def expected_reward(self, actions: torch.Tensor) -> torch.Tensor:
+        """theta[i, actions[i]]: the expected payout of each game's pull."""
+        return self.theta.gather(1, actions[:, None]).squeeze(1)
+
     def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, bool]:
         """(obs, reward, done) for every game; obs and reward are both the payout."""
-        p = self.theta.gather(1, actions[:, None]).squeeze(1)
-        payout = torch.bernoulli(p, generator=self.generator)
+        payout = torch.bernoulli(self.expected_reward(actions), generator=self.generator)
         self.t += 1
         return payout, payout, self.t == self.horizon
 
