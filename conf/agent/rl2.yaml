@@ -1,0 +1,4 @@
+_target_: l2e.rl2.RL2Agent
+checkpoint: null  # model.pt written by l2e-train; null plays an untrained network
+greedy: false     # true: argmax of the policy; false: sample from it
+seed: ${agent_seed}
