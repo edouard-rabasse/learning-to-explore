@@ -204,7 +204,7 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 ### Training RL²
 
 ```bash
-uv run l2e-train                                   # GRU, H = 20, ~1 min on a laptop CPU
+uv run l2e-train                                   # GRU, H = 20: ~45 s on a Mac GPU (mps), ~70 s on CPU
 uv run l2e-train model=lstm env.horizon=50 updates=10000
 uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt   # evaluate like any agent
 ```

@@ -101,9 +101,17 @@ def validate(net, bandit, theta, greedy, seed) -> float:
     return env.pseudo_regret(batch.actions).mean().item()
 
 
+def pick_device(name: str) -> str:
+    if name != "auto":
+        return name
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def train(cfg: DictConfig, out_dir: Path) -> list[dict]:
     """Train, save the best validation checkpoint to out_dir/model.pt, and return the log."""
-    device = ("cuda" if torch.cuda.is_available() else "cpu") if cfg.device == "auto" else cfg.device
+    device = pick_device(cfg.device)
     cfg.env_seed, cfg.agent_seed, task_seed = derive_seeds(cfg.seed, 3)
     torch.manual_seed(cfg.agent_seed)
 
