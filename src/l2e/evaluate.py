@@ -33,11 +33,10 @@ def evaluate(agent: Agent, pomdp: POMDP, initial_states) -> np.ndarray:
     return np.stack([play(agent, pomdp, s) for s in initial_states])
 
 
-def derive_seeds(seed: int) -> tuple[int, int]:
-    """Derive independent (env_seed, agent_seed) from a master seed."""
+def derive_seeds(seed: int, n: int = 2) -> tuple[int, ...]:
+    """Derive n independent seeds from a master seed: (env_seed, agent_seed, ...)."""
     # Spawned children share the root entropy but differ by spawn_key, so their hashed states are independent
-    env_ss, agent_ss = np.random.SeedSequence(seed).spawn(2)
-    return int(env_ss.generate_state(1)[0]), int(agent_ss.generate_state(1)[0])
+    return tuple(int(ss.generate_state(1)[0]) for ss in np.random.SeedSequence(seed).spawn(n))
 
 
 def split_seeds(cfg: DictConfig) -> None:

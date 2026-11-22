@@ -1,0 +1,3 @@
+# Recurrent core of the RL2 network (l2e.rl2). input_size is filled in by build_net.
+_target_: l2e.rl2.LSTMCore
+hidden_size: 64

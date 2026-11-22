@@ -1,0 +1,33 @@
+# Meta-training of RL2 (l2e.train): uv run l2e-train [model=lstm] [env.horizon=50]
+defaults:
+  - env: bandit
+  - model: gru
+  - _self_
+
+updates: 3000          # gradient steps
+batch_size: 1024       # games per update, each on a new theta drawn from the prior
+lr: 1.0e-3
+max_grad_norm: 1.0
+gamma: 1.0             # undiscounted, like the evaluation
+gae_lambda: 0.95
+value_coef: 0.5
+entropy_start: 0.05    # entropy bonus, annealed linearly to entropy_end
+entropy_end: 0.0
+expected_reward: true  # train on theta[a] (the simulator knows it) instead of the payout: same gradient on average, less variance
+device: auto           # cuda, else mps (Apple GPU), else cpu
+
+val_every: 100         # updates between validations
+val_games: 10000
+val_task_seed: 1       # validation tasks, as in grid_search.py; results are reported on task_seed 0
+greedy: false          # policy that is validated: match agent.greedy at evaluation
+
+seed: 0                # master seed: split into env_seed, agent_seed and the training tasks' seed
+env_seed: ???          # filled at runtime from seed, do not set by hand
+agent_seed: ???
+
+hydra:
+  run:
+    dir: outputs/train/${now:%Y-%m-%d_%H-%M-%S}_${hydra:runtime.choices.model}_H${env.horizon}
+  sweep:
+    dir: multirun/${now:%Y-%m-%d_%H-%M-%S}_train
+    subdir: ${hydra:job.override_dirname}

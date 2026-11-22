@@ -91,14 +91,18 @@ src/l2e/
   bandit.py         # Bernoulli bandit with Beta priors, as a POMDP
   agents.py         # Agent interface (policy over beliefs) and agents
   dp.py             # finite-horizon MDP, backward induction, Bayes-optimal bandit agent
+  rl2.py            # RL2 network (swappable GRU/LSTM core), checkpoints, and the RL2 agent
+  train.py          # meta-training of RL2 with batched A2C (l2e-train)
   evaluate.py       # play episodes, evaluate an agent (Hydra entry point)
   report.py         # tables and figures from a directory of runs (l2e-report)
   paper.mplstyle    # matplotlib style for paper figures
 conf/               # Hydra configs
   evaluate.yaml     # top-level config: defaults, number of episodes, seeds
   baselines.yaml    # sweep over all baseline agents
+  train.yaml        # RL2 training: A2C hyperparameters, validation, seeds
   env/              # one YAML per environment
   agent/            # one YAML per agent
+  model/            # one YAML per recurrent core of the RL2 network
 scripts/            # standalone scripts, e.g. grid_search.py (tune the baselines' hyperparameters)
 tests/              # pytest tests
 outputs/, multirun/ # Hydra run outputs (not committed)
@@ -195,7 +199,21 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 
 - **Baselines (done):** random, fixed arm, epsilon-greedy, UCB1, Thompson sampling and the oracle in `agents.py`, run all at once with `conf/baselines.yaml`.
 - **Exact Bayes-optimal policy (done, `agent=bayes_optimal`):** in `dp.py`. `BanditBeliefMDP` is the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, win probability = posterior mean), `backward_induction` solves any finite-horizon `MDP` over its reachable states, and `BayesOptimalBanditAgent` solves once, tracks its counts in `update` and looks up its action in `act`. It plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. The solve takes 0.02 s for H = 20 (10,626 states), 0.7 s for H = 50, 12 s for H = 100 (4.6M states).
-- **RL² agent:** in `rl2.py`. The GRU network, the actor-critic training loop, and a batched (torch) version of the bandit for fast training. Training gets its own Hydra entry point and config (`conf/train.yaml`, reusing `conf/env/`), and saves the weights in its run directory. After training, wrap the frozen network in an `Agent` whose belief is the GRU hidden state, with a `conf/agent/rl2.yaml` that takes the path to the weights, so it is evaluated by the same `evaluate`.
+- **RL² agent (done, `agent=rl2`):** see "Training RL²" below.
+
+### Training RL²
+
+```bash
+uv run l2e-train                                   # GRU, H = 20: ~45 s on a Mac GPU (mps), ~70 s on CPU
+uv run l2e-train model=lstm env.horizon=50 updates=10000
+uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt   # evaluate like any agent
+```
+
+The network ([rl2.py](src/l2e/rl2.py)) is a recurrent core with a policy head and a value head. At each step it reads the previous action (one-hot), the previous payout and the time `t / H`, so its hidden state is its only memory of the game. The core is picked by config (`conf/model/gru.yaml`, `lstm.yaml`): any module with `hidden_size`, `initial_state` and `forward(x, state)` works.
+
+[train.py](src/l2e/train.py) trains it with A2C (advantage actor-critic with GAE and an entropy bonus annealed to 0) on `BatchedBandit`, which plays a whole batch of games at once in torch. Every game of every batch gets a new `theta` from the prior, so the network has to learn how to explore rather than which arm is good. The network reads the sampled payouts, but by default (`expected_reward: true`) the loss uses the expected reward `theta[a]`, which the simulator knows: the gradient is the same on average, with less variance.
+
+Every `val_every` updates the policy plays the same validation games (`val_task_seed: 1`, the tasks of `grid_search.py`, with fixed payouts and action samples), and the checkpoint with the lowest validation pseudo-regret is saved as `model.pt`, with the full config. `train_log.csv` has the learning curve. Report results on `task_seed: 0`, as for the baselines.
 - **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
 
 ### Reproducibility

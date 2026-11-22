@@ -24,6 +24,7 @@ Z = 1.96  # 95% confidence intervals
 # in order, the trivial baselines are grays so that the comparison of interest stands out.
 AGENTS = {
     "bayes_optimal": ("Bayes-optimal", "#2a78d6", "-", "o"),
+    "rl2": (r"RL$^2$", "#e34948", "-", "v"),
     "thompson_sampling": ("Thompson sampling", "#eb6834", "-", "s"),
     "ucb1": ("UCB1", "#1baf7a", "-", "^"),
     "epsilon_greedy": (r"$\epsilon$-greedy", "#eda100", "-", "D"),
@@ -31,8 +32,8 @@ AGENTS = {
     "fixed": ("Fixed arm", "#898781", ":", None),
     "oracle": ("Oracle", "#0b0b0b", "-.", None),
 }
-EXTRA_COLORS = ["#e87ba4", "#008300", "#6250d6", "#e34948"]
-EXTRA_MARKERS = ["v", "P", "X", "*"]
+EXTRA_COLORS = ["#e87ba4", "#008300", "#6250d6"]
+EXTRA_MARKERS = ["P", "X", "*"]
 
 
 @dataclass
