@@ -200,21 +200,37 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 - **Baselines (done):** random, fixed arm, epsilon-greedy, UCB1, Thompson sampling and the oracle in `agents.py`, run all at once with `conf/baselines.yaml`.
 - **Exact Bayes-optimal policy (done, `agent=bayes_optimal`):** in `dp.py`. `BanditBeliefMDP` is the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, win probability = posterior mean), `backward_induction` solves any finite-horizon `MDP` over its reachable states, and `BayesOptimalBanditAgent` solves once, tracks its counts in `update` and looks up its action in `act`. It plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. The solve takes 0.02 s for H = 20 (10,626 states), 0.7 s for H = 50, 12 s for H = 100 (4.6M states).
 - **RL² agent (done, `agent=rl2`):** see "Training RL²" below.
+- **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
 
 ### Training RL²
 
 ```bash
-uv run l2e-train                                   # GRU, H = 20: ~45 s on a Mac GPU (mps), ~70 s on CPU
+uv run l2e-train                                   # GRU, H = 20: ~3 min on a Mac GPU (mps), ~8 min on CPU
 uv run l2e-train model=lstm env.horizon=50 updates=10000
-uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt   # evaluate like any agent
+uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt agent.greedy=true   # evaluate like any agent
 ```
 
 The network ([rl2.py](src/l2e/rl2.py)) is a recurrent core with a policy head and a value head. At each step it reads the previous action (one-hot), the previous payout and the time `t / H`, so its hidden state is its only memory of the game. The core is picked by config (`conf/model/gru.yaml`, `lstm.yaml`): any module with `hidden_size`, `initial_state` and `forward(x, state)` works.
 
-[train.py](src/l2e/train.py) trains it with A2C (advantage actor-critic with GAE and an entropy bonus annealed to 0) on `BatchedBandit`, which plays a whole batch of games at once in torch. Every game of every batch gets a new `theta` from the prior, so the network has to learn how to explore rather than which arm is good. The network reads the sampled payouts, but by default (`expected_reward: true`) the loss uses the expected reward `theta[a]`, which the simulator knows: the gradient is the same on average, with less variance.
+[train.py](src/l2e/train.py) trains it with A2C (advantage actor-critic with GAE and an entropy bonus annealed to 0) on `BatchedBandit`, which plays a whole batch of games at once in torch. Every game of every batch gets a new `theta` from the prior, so the network has to learn how to explore rather than which arm is good. The network reads the sampled payouts, but by default (`expected_reward: true`) the loss uses the expected reward `theta[a]`, which the simulator knows: the gradient is the same on average, with less variance. In the H = 20 study it made no measurable difference (same learning curve and final regret), so `expected_reward=false`, plain RL² without privileged information, is just as good there.
 
-Every `val_every` updates the policy plays the same validation games (`val_task_seed: 1`, the tasks of `grid_search.py`, with fixed payouts and action samples), and the checkpoint with the lowest validation pseudo-regret is saved as `model.pt`, with the full config. `train_log.csv` has the learning curve. Report results on `task_seed: 0`, as for the baselines.
-- **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
+Every `val_every` updates the greedy and the sampled policy play the same validation games (`val_task_seed: 1`, the tasks of `grid_search.py`, with fixed payouts and action samples), and the checkpoint with the lowest validation pseudo-regret of the greedy policy (`greedy: true`) is saved as `model.pt`, with the full config. The greedy policy is the better one (see the study below), so evaluate with `agent.greedy=true`. `train_log.csv` has the learning curve. Report results on `task_seed: 0`, as for the baselines.
+
+### RL² study (H = 20)
+
+```bash
+uv run python scripts/rl2_sweep.py multirun/<date>_rl2_h20 --workers 5    # 30 training runs, resumable
+uv run python scripts/rl2_study.py multirun/<date>_rl2_h20 --episodes 100000   # test every checkpoint
+uv run python scripts/plot_rl2_study.py multirun/<date>_rl2_h20           # figures/
+```
+
+The sweep trains batch size {1024, 4096, 8192} × updates {3000, 6000, 12000} × 3 seeds, plus `expected_reward=false` at batch 1024 and 6000 updates. `rl2_study.py` tests every checkpoint on 100,000 games of `task_seed: 0` with the protocol of the baselines, and pairs each game with Bayes-optimal and tuned UCB1, which plays the same games: these paired gaps are about 3 times more precise than a difference of two regrets. Results (`summary.md`, regret: mean ± sd over 3 seeds):
+
+- With enough training, greedy RL² is within 0.01 of Bayes-optimal (regret 0.910 against 0.903, out of an expected total reward of about 12.4). For 12 of the 30 runs, the gap is not significant on 100,000 games. Tuned UCB1 is 0.016 ± 0.005 above Bayes-optimal and Thompson sampling 0.51.
+- What matters is the number of training games, not the batch size. At equal games the batch sizes are tied, so a large batch wins in time, since it plays more games per second on a GPU (Mac, alone: 77k, 225k and 312k games/s at batch 1024, 4096 and 8192). Hence the default: batch 8192, 6000 updates (49M games, 2.6 min alone on a Mac GPU, gap 0.007 ± 0.002). Below ~6M games, the regret and its variance across seeds go up.
+- The greedy policy is always better than the sampled one (0.91 against 0.92 to 1.04), and much more stable across seeds.
+- Training on the expected reward made no measurable difference (0.917 ± 0.002 against 0.918 ± 0.003 with the payout).
+- The training times written by the runs are not comparable: 5 runs shared the GPU, and the machine went to sleep during the sweep.
 
 ### Reproducibility
 

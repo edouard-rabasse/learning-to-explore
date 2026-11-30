@@ -67,8 +67,9 @@ def test_train_is_reproducible(tmp_path):
 
 
 def test_training_beats_untrained(tmp_path):
-    """A short run on an easy prior (one arm is good on average) must clearly improve."""
+    """A short run on an easy prior (one arm is good on average) must clearly improve. Measured on the
+    sampled policy: an untrained greedy policy that always pulls the good arm by luck already does well."""
     cfg = train_cfg("updates=150", "val_every=150", "batch_size=256", "val_games=2000",
                     "env.horizon=10", "env.alphas=[1,4]", "env.betas=[4,1]")
     history = train(cfg, tmp_path)
-    assert history[-1]["val_regret"] < 0.6 * history[0]["val_regret"]
+    assert history[-1]["val_sampled"] < 0.6 * history[0]["val_sampled"]
