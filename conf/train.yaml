@@ -13,7 +13,7 @@ gae_lambda: 0.95
 value_coef: 0.5
 entropy_start: 0.05    # entropy bonus, annealed linearly to entropy_end
 entropy_end: 0.0
-expected_reward: true  # train on theta[a] (the simulator knows it) instead of the payout: same gradient on average, less variance
+expected_reward: false # true: the loss uses theta[a] (the simulator knows it) instead of the payout. No difference at H = 20
 device: auto           # cuda, else mps (Apple GPU), else cpu
 
 val_every: 100         # updates between validations

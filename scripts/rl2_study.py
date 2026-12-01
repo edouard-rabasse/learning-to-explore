@@ -5,7 +5,9 @@
 Writes to the study directory:
 - runs.csv: one row per run, with its config, training cost, validation regret (best checkpoint)
   and test regret of the greedy and the sampled policy, and its paired difference with Bayes-optimal
-  (gap) and with tuned UCB1 (vs_ucb1).
+  (gap) and with tuned UCB1 (vs_ucb1). gap_exact is the expected gap of the greedy policy from the
+  Bayes-optimal advantages of its actions (protocol.advantages): no payout noise, so about 10 times
+  more precise than gap.
 - references.csv: Bayes-optimal, tuned UCB1 and Thompson sampling on the test tasks (with their gap
   to Bayes-optimal), and their pseudo-regret on the validation tasks (the metric of train_log.csv).
   UCB1 is tuned on those validation tasks, so its validation regret is optimistic.
@@ -34,8 +36,10 @@ from l2e.agents import BanditOracleAgent, ThompsonSamplingAgent, UCB1Agent
 from l2e.bandit import BernoulliBandit
 from l2e.dp import BayesOptimalBanditAgent
 from l2e.evaluate import derive_seeds
+from l2e.protocol import BayesQ, advantages, counts_before, play_recorded, rl2_games
 from l2e.rl2 import RL2Agent, load_model
 
+PRIOR = ([1.0, 1.0], [1.0, 1.0])
 UCB1_C = {20: 0.2, 50: 0.25, 100: 0.275}  # tuned by scripts/grid_search.py on task_seed 1
 Z = 1.96
 
@@ -66,7 +70,7 @@ def mean_ci(x) -> tuple[float, float]:
     return float(x.mean()), float(Z * x.std(ddof=1) / np.sqrt(len(x)))
 
 
-def references(horizon, test_states, val_states, env_seed, agent_seed) -> tuple[dict, list[dict]]:
+def references(horizon, test_states, val_states, env_seed, agent_seed, bayes_q) -> tuple[dict, list[dict]]:
     """Per-game test regret of the oracle-paired references, and their rows for references.csv."""
     oracle = play_all(BanditOracleAgent(), horizon, test_states, env_seed)[0]
     agents = {
@@ -76,13 +80,16 @@ def references(horizon, test_states, val_states, env_seed, agent_seed) -> tuple[
     }
     regrets, rows = {"oracle": oracle}, []
     for name, make in agents.items():
-        regrets[name] = oracle - play_all(make(), horizon, test_states, env_seed)[0]
+        actions, payouts = play_recorded(make(), *PRIOR, horizon, np.stack(test_states), env_seed)
+        regrets[name] = oracle - payouts.sum(1)
+        exact = mean_ci(advantages(bayes_q(counts_before(actions, payouts, 2)), actions).sum(1))
         val = play_all(make(), horizon, val_states, env_seed)[1]
         for split, x in (("test", regrets[name]), ("val", val)):
             mean, ci = mean_ci(x)
             gap, gap_ci = mean_ci(x - regrets["bayes_optimal"]) if split == "test" else (None, None)
             rows.append({"agent": name, "horizon": horizon, "split": split, "regret": mean, "ci": ci,
-                         "gap": gap, "gap_ci": gap_ci})
+                         "gap": gap, "gap_ci": gap_ci, "gap_exact": exact[0] if split == "test" else None,
+                         "gap_exact_ci": exact[1] if split == "test" else None})
     return regrets, rows
 
 
@@ -117,20 +124,21 @@ def write_csv(rows: list[dict], path: Path) -> None:
 
 
 def summary(rows: list[dict]) -> str:
-    """Markdown table of the configs, best test regret first: mean ± sd over seeds."""
+    """Markdown table of the configs, smallest exact gap first: mean ± sd over seeds."""
     groups = defaultdict(list)
     for r in rows:
         groups[r["horizon"], r["expected_reward"], r["batch_size"], r["updates"]].append(r)
 
-    def cell(rs, key):
+    def cell(rs, key, digits=3):
         x = [r[key] for r in rs]
-        return f"{np.mean(x):.3f} ± {np.std(x, ddof=1):.3f}" if len(x) > 1 else f"{x[0]:.3f}"
+        return f"{np.mean(x):.{digits}f} ± {np.std(x, ddof=1):.{digits}f}" if len(x) > 1 else f"{x[0]:.{digits}f}"
 
-    lines = ["| H | reward | batch | updates | games | seeds | test greedy | gap to Bayes | vs UCB1 | test sampled |",
-             "|" + "---|" * 10]
-    for (h, exp, b, u), rs in sorted(groups.items(), key=lambda kv: np.mean([r["test_greedy"] for r in kv[1]])):
+    lines = ["| H | reward | batch | updates | games | seeds | test greedy | gap to Bayes | exact gap | vs UCB1 | test sampled |",
+             "|" + "---|" * 11]
+    for (h, exp, b, u), rs in sorted(groups.items(), key=lambda kv: np.mean([r["gap_exact"] for r in kv[1]])):
         lines.append(f"| {h} | {'expected' if exp else 'payout'} | {b} | {u} | {b * u / 1e6:.1f}M | "
-                     f"{len(rs)} | {cell(rs, 'test_greedy')} | {cell(rs, 'gap_greedy')} | {cell(rs, 'vs_ucb1_greedy')} | "
+                     f"{len(rs)} | {cell(rs, 'test_greedy')} | {cell(rs, 'gap_greedy')} | {cell(rs, 'gap_exact', 4)} | "
+                     f"{cell(rs, 'vs_ucb1_greedy')} | "
                      f"{cell(rs, 'test_sampled')} |")
     return "\n".join(lines)
 
@@ -153,16 +161,23 @@ def main():
         val_cfg = configs[dirs[0]]  # validation tasks are the same for every run of a study
         test_states = tasks(horizon, args.task_seed, args.episodes)
         val_states = tasks(horizon, val_cfg["val_task_seed"], val_cfg["val_games"])
-        refs, rows = references(horizon, test_states, val_states, env_seed, agent_seed)
+        bayes_q, theta = BayesQ(*PRIOR, horizon), np.stack(test_states)
+        refs, rows = references(horizon, test_states, val_states, env_seed, agent_seed, bayes_q)
         ref_rows += rows
         test = partial(test_run, test_states=test_states, refs=refs, env_seed=env_seed, agent_seed=agent_seed)
         with ProcessPoolExecutor(args.workers) as pool:
-            runs += pool.map(test, dirs)
+            rows = list(pool.map(test, dirs))
+        for d, row in zip(dirs, rows):
+            games = rl2_games(d / "model.pt", theta, horizon, env_seed)
+            gap = advantages(bayes_q(counts_before(games.actions, games.payouts, 2)), games.actions).sum(1)
+            row["gap_exact"], row["gap_exact_ci"] = mean_ci(gap)
+        runs += rows
 
     write_csv(runs, args.root / "runs.csv")
     write_csv(ref_rows, args.root / "references.csv")
     for r in ref_rows:
-        gap = f"  gap to Bayes {r['gap']:+.3f} ± {r['gap_ci']:.3f}" if r["gap"] is not None else ""
+        gap = (f"  gap to Bayes {r['gap']:+.3f} ± {r['gap_ci']:.3f}, exact {r['gap_exact']:+.4f} ± {r['gap_exact_ci']:.4f}"
+               if r["gap"] is not None else "")
         print(f"{r['agent']:18s} H={r['horizon']} {r['split']:4s} regret {r['regret']:.3f} ± {r['ci']:.3f}{gap}")
     print()
     table = summary(runs)

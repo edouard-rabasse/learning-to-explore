@@ -4,8 +4,8 @@ import torch
 from omegaconf import OmegaConf
 
 from l2e.bandit import BatchedBandit, BernoulliBandit
-from l2e.evaluate import CONF, play
-from l2e.rl2 import RL2Agent, build_net, load_model, save_model
+from l2e.evaluate import CONF, evaluate, play
+from l2e.rl2 import RL2Agent, build_net, load_model, play_games, replay_games, save_model
 
 MODELS = sorted(p.stem for p in (CONF / "model").glob("*.yaml"))
 
@@ -136,3 +136,19 @@ def test_agent_rejects_wrong_number_of_actions(tmp_path):
     saved_net("gru", tmp_path / "model.pt", n_actions=3)
     with pytest.raises(ValueError):
         RL2Agent(tmp_path / "model.pt").reset(BernoulliBandit())
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_play_games_pairs_with_evaluate(model, tmp_path):
+    """play_games with the uniforms of default_rng(env_seed) plays the games of `evaluate` on
+    BernoulliBandit(seed=env_seed): same actions and payouts, so the agents' regrets pair."""
+    horizon, env_seed = 8, 3
+    net = saved_net(model, tmp_path / "model.pt")
+    theta = np.random.default_rng(0).random((50, 2))
+    games = play_games(net, theta, np.random.default_rng(env_seed).random((50, horizon)))
+    rewards = evaluate(RL2Agent(tmp_path / "model.pt", greedy=True), BernoulliBandit(horizon=horizon, seed=env_seed), theta)
+    np.testing.assert_array_equal(games.payouts, rewards)
+
+    replayed = replay_games(net, games.actions, games.payouts)
+    np.testing.assert_allclose(replayed.logits, games.logits)
+    np.testing.assert_allclose(replayed.memory, games.memory)

@@ -8,6 +8,8 @@ The architecture is a swappable recurrent core: any module with `hidden_size`,
 Add a class here and a YAML in conf/model/ to try another one.
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -142,3 +144,54 @@ class RL2Agent(Agent):
             self.logits, _, self.state = self.net.step(
                 self.state, torch.tensor([action]), torch.tensor([float(reward)]), self.t, self.pomdp.horizon
             )
+
+
+@dataclass
+class Games:
+    """A batch of games played by an RL2Net: arrays of shape (n_games, horizon, ...)."""
+
+    actions: np.ndarray
+    payouts: np.ndarray
+    logits: np.ndarray  # policy logits read by each action
+    memory: np.ndarray  # recurrent state read by each action
+
+
+def memory(state) -> torch.Tensor:
+    """The recurrent state as one vector per game: h for a GRU, (h, c) concatenated for an LSTM."""
+    return torch.cat(state, dim=-1) if isinstance(state, tuple) else state
+
+
+@torch.no_grad()
+def unroll(net: RL2Net, n_games, horizon, choose) -> tuple[np.ndarray, np.ndarray]:
+    """Logits and memory at every step; choose(t, logits) returns the step's (actions, payouts)."""
+    logits, states = [], []
+    out, _, state = net.start(n_games)
+    for t in range(horizon):
+        logits.append(out.numpy())
+        states.append(memory(state).numpy())
+        actions, payouts = choose(t, out)
+        if t + 1 < horizon:
+            out, _, state = net.step(state, torch.as_tensor(actions), torch.as_tensor(payouts), t + 1, horizon)
+    return np.stack(logits, axis=1), np.stack(states, axis=1)
+
+
+def play_games(net: RL2Net, theta: np.ndarray, uniforms: np.ndarray) -> Games:
+    """Greedy games, all at once. Pulling arm a at step t pays 1 if uniforms[i, t] < theta[i, a]:
+    with uniforms = default_rng(env_seed).random((n, H)), these are the games that `evaluate` plays
+    on BernoulliBandit(seed=env_seed), so the results pair with every other agent's."""
+    n, horizon = uniforms.shape
+    actions, payouts = np.zeros((2, n, horizon), dtype=np.int64)
+
+    def choose(t, logits):
+        actions[:, t] = logits.argmax(1).numpy()
+        payouts[:, t] = uniforms[:, t] < theta[np.arange(n), actions[:, t]]
+        return actions[:, t], payouts[:, t]
+
+    logits, states = unroll(net, n, horizon, choose)
+    return Games(actions, payouts, logits, states)
+
+
+def replay_games(net: RL2Net, actions: np.ndarray, payouts: np.ndarray) -> Games:
+    """The logits and memory of `net` fed the given games, whatever it would have played."""
+    logits, states = unroll(net, *actions.shape, lambda t, _: (actions[:, t], payouts[:, t]))
+    return Games(actions, payouts, logits, states)
