@@ -104,7 +104,14 @@ conf/               # Hydra configs
   env/              # one YAML per environment
   agent/            # one YAML per agent
   model/            # one YAML per recurrent core of the RL2 network
-scripts/            # standalone scripts, e.g. grid_search.py (tune the baselines' hyperparameters)
+scripts/            # one script per result of the report, in the order they run
+  grid_search.py          # tune the baselines on validation tasks (plot_grid_search.py: its figures)
+  rl2_sweep.py            # train a grid of RL2 runs
+  rl2_study.py            # test every run of a study (plot_rl2_study.py: learning, budget, ablation)
+  eval_main_table.py      # main table, cumulative regret, exact gaps
+  eval_generalization.py  # prior shift, horizon shift, 3 arms
+  probe_hidden_state.py   # what the RL2 memory encodes
+  benchmark_compute.py    # offline and online cost
 tests/              # pytest tests
 outputs/, multirun/ # Hydra run outputs (not committed)
 pyproject.toml      # project metadata and dependencies
@@ -238,7 +245,7 @@ The sweep trains batch size {1024, 4096, 8192} × updates {3000, 6000, 12000} ×
 Same study at H = 50 and 100 (batch 8192, 6000 / 12000 / 24000 updates, payout):
 
 - H = 50: RL² needs 24000 updates (197M games) to beat tuned UCB1: 0.028 ± 0.005 against 0.043 (Thompson 0.79). With 12000 updates it is tied (0.044 ± 0.018).
-- H = 100: training is unstable. The validation regret of every seed keeps jumping between 1.9 and 3 after 10M games (`figures/rl2_learning.png`), and the best checkpoint is 0.18 to 0.25 above Bayes-optimal, twice the gap of tuned UCB1 (0.097). A lower learning rate or a wider GRU does not fix it (one seed, 12000 updates, `multirun/2026-11-30_h100_diag`): with lr 3e-4 the best validation regret is 1.99 (1.96 to 1.98 by default), and a GRU of 128 reaches 1.91 at update 2400, then diverges (2.71 at the end). Tuned UCB1 is at 1.84 on these games.
+- H = 100: training is unstable. After 10M games, the validation regret of every seed keeps jumping between 1.9 and 8 to 14, and is above 3 at 14 to 29% of the validations (`figures/rl2_learning.png`), and the best checkpoint is 0.18 to 0.25 above Bayes-optimal, twice the gap of tuned UCB1 (0.097). A lower learning rate or a wider GRU does not fix it (one seed, 12000 updates, `multirun/2026-11-30_h100_diag`): with lr 3e-4 the best validation regret is 1.99 (1.96 to 1.98 by default), and a GRU of 128 reaches 1.91 at update 2400, then diverges (2.71 at the end). Tuned UCB1 is at 1.84 on these games.
 
 ### Results of the report
 
@@ -270,7 +277,7 @@ Results (30,000 test games per setting; ± is a 95% CI over games unless stated)
 - **Prior shift, H = 20** (`prior_shift.pdf`, `prior_shift.csv`). RL² trained on Beta(1,1) plays like the Bayes-optimal agent of its training prior, a little worse: 0.072 against 0.064 on Beta(1,5), 0.106 / 0.093 on Beta(5,1), 0.020 / 0.019 on Beta(5,5), 0.013 / 0.008 on Beta(.5,.5). On the decisions where the Bayes agents of the true and of the training prior strictly disagree (2 to 15% of the decisions), it follows the training prior 72 to 99.6% of the time; RL² retrained on the test prior follows the true prior 82 to 98% of the time, and is 0.002 to 0.006 above it. On Beta(2,1)/Beta(1,2), the tie-break matters: greedy RL² always starts with arm 1, any first pull is optimal under Beta(1,1), and that first pull alone costs 0.30. Its gap (0.53) lies between the training-prior Bayes agent that starts with arm 0 (0.28) and the one that starts with arm 1, like RL² (0.61).
 - **Horizon shift** (`generalization.csv`). RL² trained at H = 20 (it reads t / H) is 0.006 above Bayes-optimal at H = 10, 0.060 at H = 50 (0.029 when trained at H = 50, UCB1 0.043), 0.24 at H = 100 (0.21 trained at H = 100, UCB1 0.098).
 - **3 arms**: at H = 20, RL² is 0.016 above Bayes-optimal, UCB1 0.022, ε-greedy 0.20, Thompson 0.92. At H = 50 the belief MDP (32M states) is above the 5M states we let our dict-based solver take: RL² and UCB1 are tied (regret 2.334 against 2.346, paired difference -0.012 ± 0.032).
-- **What the memory encodes, H = 20** (`probe_r2.pdf`, `probe_pca.pdf`, `probe_results.csv`; mean of the 3 seeds). Linear probes, R² within time steps, RL² / untrained network on the same games / last 3 transitions: counts 0.991 / 0.982 / 0.647, posterior means 0.996 / 0.973 / 0.771, Bayes Q-gap 0.996 / 0.970 / 0.891. A random GRU already holds the history (the reservoir effect of Mikulik et al. 2020); training puts the belief in a few directions: the Q-gap is read from 1 principal component with R² 0.90 (untrained 0.75), from 4 with 0.98 (0.76). The policy is nearly a function of the counts, whatever their order: they explain 99.7% of the within-time variance of the logit gap (untrained 92 to 97%). RL² departs from Bayes-optimal on 1.8% of its decisions (98.1% agreement where Bayes-optimal is not tied), 72% of them near-ties (|ΔQ| < 0.01) that make 32% of its loss.
+- **What the memory encodes, H = 20** (`probe_r2.pdf`, `probe_pca.pdf`, `probe_results.csv`; mean of the 3 seeds). Linear probes, R² within time steps, RL² / untrained network on the same games / last 3 transitions: counts 0.992 / 0.982 / 0.647, posterior means 0.997 / 0.973 / 0.771, Bayes Q-gap 0.996 / 0.970 / 0.891 (memories whitened: with raw features, the ridge hides what the untrained network keeps in low-variance directions, and it falls to 0.90 on the counts). A random GRU already holds the history (the reservoir effect of Mikulik et al. 2020); training puts the belief in a few directions: the Q-gap is read from 1 principal component with R² 0.90 (untrained 0.75), from 4 with 0.98 (0.76). The policy is nearly a function of the counts, whatever their order: they explain 99.7% of the within-time variance of the logit gap (untrained 92 to 97%). RL² departs from Bayes-optimal on 1.8% of its decisions (98.1% agreement where Bayes-optimal is not tied), 72% of them near-ties (|ΔQ| < 0.01) that make 32% of its loss.
 - **Cost** (`compute_*.csv`, Mac alone). Backward induction: 10,626 / 316k / 4.6M belief states and 0.02 / 0.7 / 12 s for 2 arms at H = 20 / 50 / 100, 230k states and 0.65 s for 3 arms at H = 20. The states grow as C(H + 2K, 2K): 3 arms at H = 100 have 1.7 billion, 4 arms 352 billion (15 days at the same speed per state). RL² training at batch 8192 takes 28 / 62 / 124 ms per update at H = 20 / 50 / 100, the same with 3 arms: 2.8 min for the H = 20 config, 25 min at H = 50 (24000 updates). Per decision, on one CPU thread: Bayes-optimal (table lookup) 0.5 µs, UCB1 2.4 µs, RL² 22 µs.
 
 ### Reproducibility

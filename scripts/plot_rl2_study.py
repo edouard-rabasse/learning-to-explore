@@ -79,10 +79,14 @@ def log_axis(ax, lo, hi, values=()):
     ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:.3g}"))
 
 
-def legend(ax, loc="upper right"):
-    """The RL2 runs first, then the references."""
+def legend(ax, above=False):
+    """The RL2 runs first, then the references. above: over the axes, when the curves fill them."""
     entries = sorted(zip(*ax.get_legend_handles_labels()), key=lambda e: e[1] in REFERENCES.values())
-    ax.legend(*zip(*entries), loc=loc)
+    if above:
+        ax.legend(*zip(*entries), loc="lower left", bbox_to_anchor=(0, 1), ncol=2, frameon=False,
+                  fontsize=6, handlelength=1.5, columnspacing=1)
+    else:
+        ax.legend(*zip(*entries), loc="upper right")
 
 
 def plot_learning(data, refs, batches, updates, main, width) -> plt.Figure:
@@ -102,7 +106,7 @@ def plot_learning(data, refs, batches, updates, main, width) -> plt.Figure:
     ax.set_xlabel("Training games (millions)")
     ax.set_ylabel("Validation regret (greedy)")
     ax.set_ylim(*bayes_window(refs, 1.6))
-    legend(ax, "upper left" if len(batches) == 1 else "upper right")
+    legend(ax, above=len(batches) == 1)
     return fig
 
 
