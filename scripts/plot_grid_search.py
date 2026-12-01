@@ -50,7 +50,8 @@ def plot_eps(data, width) -> plt.Figure:
         i, j = np.unravel_index(np.nanargmin(regret), regret.shape)
         ax.plot(j, i, marker="*", markersize=9, color="#0b0b0b", markeredgecolor="white", markeredgewidth=0.6)
 
-        ax.set_xticks(range(0, len(eps), 2), [f"{e:g}" for e in eps[::2]])
+        step = int(np.ceil(len(eps) / 6))  # about 6 labels: 0, 0.1, ..., 0.5 on the default grid
+        ax.set_xticks(range(0, len(eps), step), [f"{e:g}" for e in eps[::step]])
         ax.set_yticks(range(len(decays)), [f"{d:g}" for d in decays])
         ax.tick_params(axis="y", labelsize=6)
         ax.grid(False)

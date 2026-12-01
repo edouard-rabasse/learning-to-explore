@@ -4,7 +4,8 @@
 
 Writes to <root>/figures/ (.pdf and .png):
 - rl2_learning: validation regret of the longest runs during training, against the number of
-  training games, one line per batch size (mean, min-max over seeds).
+  training games, one line per batch size (mean, min-max over seeds). With one batch size, one line
+  per seed instead, on a log scale, with the kept checkpoint of each seed starred.
 - rl2_budget: regret above Bayes-optimal on the test tasks (exact gap, rl2_study.py) of every
   (batch size, updates) config against its number of training games: along a line, more updates
   from left to right. Error bars: sd over seeds.
@@ -95,10 +96,6 @@ def plot_learning(data, refs, batches, updates, main, width) -> plt.Figure:
         color = BATCH_COLORS[b]
         c = data[b, updates, main]
         x, y = c["games"][0, 1:] / 1e6, c["val_greedy"][:, 1:]
-        if len(batches) == 1:  # one line per seed: a mean hides how unstable a run is
-            for i, seed in enumerate(y):
-                ax.plot(x, seed, color=color, linewidth=0.6, alpha=0.85, label=f"batch {b}, 3 seeds" if i == 0 else None)
-            continue
         ax.fill_between(x, y.min(0), y.max(0), color=color, alpha=0.18, linewidth=0)
         ax.plot(x, y.mean(0), color=color, linewidth=1.1, label=f"batch {b}")
     reference_lines(ax, refs, "val")
@@ -106,7 +103,34 @@ def plot_learning(data, refs, batches, updates, main, width) -> plt.Figure:
     ax.set_xlabel("Training games (millions)")
     ax.set_ylabel("Validation regret (greedy)")
     ax.set_ylim(*bayes_window(refs, 1.6))
-    legend(ax, above=len(batches) == 1)
+    legend(ax)
+    return fig
+
+
+def plot_seeds(data, refs, batch, updates, main, width) -> plt.Figure:
+    """One line per seed, for a study with one batch size: a mean hides how unstable a run is.
+    Log y, so that no validation is clipped; linear x, as validations are evenly spaced in games.
+    Star: the checkpoint kept, the best validation of the seed."""
+    fig, ax = plt.subplots(figsize=(width, 2.3))
+    color = BATCH_COLORS[batch]
+    c = data[batch, updates, main]
+    x, y = c["games"][0, 1:] / 1e6, c["val_greedy"][:, 1:]
+    for i, seed in enumerate(y):
+        first = i == 0
+        ax.plot(x, seed, color=color, linewidth=0.5, alpha=0.6, label=f"batch {batch}, {len(y)} seeds" if first else None)
+        k = seed.argmin()
+        ax.plot(x[k], seed[k], marker="*", markersize=8, color=color, markeredgecolor="white", markeredgewidth=0.5,
+                linestyle="none", zorder=5, label="kept checkpoint" if first else None)
+    reference_lines(ax, refs, "val")
+    ax.set_yscale("log")
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.set_yticks([t for t in (2, 3, 5, 10, 20) if t <= y.max()])
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.set_ylim(0.95 * refs["bayes_optimal", "val"]["regret"], 1.1 * y.max())
+    ax.set_xlim(0, x[-1])
+    ax.set_xlabel("Training games (millions)")
+    ax.set_ylabel("Validation regret (greedy)")
+    legend(ax, above=True)
     return fig
 
 
@@ -165,7 +189,9 @@ def main():
     out.mkdir(exist_ok=True)
 
     plt.style.use(STYLE)
-    save(plot_learning(data, refs, batches, longest, main, args.width), out / "rl2_learning")
+    learning = (plot_seeds(data, refs, batches[0], longest, main, args.width) if len(batches) == 1 else
+                plot_learning(data, refs, batches, longest, main, args.width))
+    save(learning, out / "rl2_learning")
     save(plot_budget(runs, refs, batches, main, args.width), out / "rl2_budget")
     ablated = [r for r in runs if r["expected_reward"] != main]
     if ablated:
