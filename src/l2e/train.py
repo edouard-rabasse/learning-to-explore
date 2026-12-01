@@ -6,7 +6,8 @@ network cannot memorise which arm is better: it has to learn how to find out.
     uv run l2e-train                                    # GRU, H = 20
     uv run l2e-train model=lstm env.horizon=50 updates=10000
 
-Writes model.pt (the checkpoint with the best validation regret) and train_log.csv to the run
+Writes model.pt (the checkpoint with the best validation regret) and train_log.csv (validation regret
+of the greedy and the sampled policy, training time without validation) to the run
 directory. Evaluate it like any agent: uv run l2e agent=rl2 agent.checkpoint=<run dir>/model.pt
 """
 
@@ -123,13 +124,15 @@ def train(cfg: DictConfig, out_dir: Path) -> list[dict]:
     task_rng = np.random.default_rng(task_seed)
     val_theta = env.sample_tasks(cfg.val_games, np.random.default_rng(cfg.val_task_seed))
 
-    history, best, start = [], float("inf"), time.perf_counter()
+    history, best, seconds = [], float("inf"), 0.0
     train_regret = float("nan")
     for update in range(cfg.updates + 1):
         if update % cfg.val_every == 0 or update == cfg.updates:
-            val_regret = validate(net, bandit, val_theta, cfg.greedy, cfg.val_task_seed)
+            val = {f"val_{mode}": validate(net, bandit, val_theta, mode == "greedy", cfg.val_task_seed)
+                   for mode in ("greedy", "sampled")}
+            val_regret = val["val_greedy" if cfg.greedy else "val_sampled"]
             row = {"update": update, "games": update * cfg.batch_size, "train_regret": train_regret,
-                   "val_regret": val_regret, "seconds": time.perf_counter() - start}
+                   **val, "val_regret": val_regret, "seconds": seconds}
             history.append(row)
             write_log(history, out_dir / "train_log.csv")
             if val_regret < best:
@@ -139,6 +142,7 @@ def train(cfg: DictConfig, out_dir: Path) -> list[dict]:
         if update == cfg.updates:
             break
 
+        start = time.perf_counter()
         entropy_coef = cfg.entropy_start + (cfg.entropy_end - cfg.entropy_start) * update / cfg.updates
         theta = env.sample_tasks(cfg.batch_size, task_rng)
         batch = rollout(net, env, theta, generator, expected_reward=cfg.expected_reward)
@@ -147,7 +151,8 @@ def train(cfg: DictConfig, out_dir: Path) -> list[dict]:
         loss.backward()
         nn.utils.clip_grad_norm_(net.parameters(), cfg.max_grad_norm)
         optimizer.step()
-        train_regret = env.pseudo_regret(batch.actions).mean().item()
+        train_regret = env.pseudo_regret(batch.actions).mean().item()  # .item() waits for the GPU
+        seconds += time.perf_counter() - start
     return history
 
 

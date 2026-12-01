@@ -1,3 +1,4 @@
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Hashable
@@ -49,15 +50,22 @@ def backward_induction(mdp: MDP) -> Solution:
     values[-1] = dict.fromkeys(layers[-1], 0.0)
     policy = [{} for _ in range(mdp.horizon)]
     for t in reversed(range(mdp.horizon)):
-        next_values = values[t + 1]
         for s in layers[t]:
-            q = [
-                mdp.reward(s, a) + mdp.discount * sum(p * next_values[s2] for s2, p in mdp.transition(s, a))
-                for a in mdp.actions
-            ]
+            q = q_values(mdp, values, t, s)
             best = max(range(len(q)), key=q.__getitem__)
             values[t][s], policy[t][s] = q[best], mdp.actions[best]
     return Solution(values, policy)
+
+
+def q_values(mdp: MDP, values: list[dict], t, s) -> list[float]:
+    """Q_t(s, a) = R(s, a) + gamma * sum_s' T(s' | s, a) U_{t+1}(s'), for every action."""
+    return [mdp.reward(s, a) + mdp.discount * sum(p * values[t + 1][s2] for s2, p in mdp.transition(s, a))
+            for a in mdp.actions]
+
+
+def n_belief_states(n_arms: int, horizon: int) -> int:
+    """Number of count states (w0, l0, w1, l1, ...) with at most `horizon` pulls: C(H + 2K, 2K)."""
+    return math.comb(horizon + 2 * n_arms, 2 * n_arms)
 
 
 class BanditBeliefMDP(MDP):
@@ -95,14 +103,18 @@ class BanditBeliefMDP(MDP):
 class BayesOptimalBanditAgent(Agent):
     """Exact Bayes-optimal bandit policy: solves the belief MDP once, then tracks its counts and looks up actions."""
 
-    def __init__(self):
+    def __init__(self, alphas=None, betas=None):
+        """alphas, betas: the prior it assumes, the environment's by default. Another prior gives
+        the Bayes-optimal agent of a wrong prior."""
+        self.prior = None if alphas is None else (tuple(alphas), tuple(betas))
         self.key = None
 
     def reset(self, pomdp):
         super().reset(pomdp)
-        key = (tuple(pomdp.alphas), tuple(pomdp.betas), pomdp.horizon, pomdp.discount)
+        alphas, betas = self.prior or (tuple(pomdp.alphas), tuple(pomdp.betas))
+        key = (alphas, betas, pomdp.horizon, pomdp.discount)
         if key != self.key:  # solve only when the bandit changes, not every episode
-            self.mdp = BanditBeliefMDP(pomdp)
+            self.mdp = BanditBeliefMDP(BernoulliBandit(alphas, betas, pomdp.horizon))
             self.solution = backward_induction(self.mdp)
             self.key = key
         self.s, self.t = self.mdp.initial_state, 0

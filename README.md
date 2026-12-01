@@ -94,6 +94,7 @@ src/l2e/
   rl2.py            # RL2 network (swappable GRU/LSTM core), checkpoints, and the RL2 agent
   train.py          # meta-training of RL2 with batched A2C (l2e-train)
   evaluate.py       # play episodes, evaluate an agent (Hydra entry point)
+  protocol.py       # test protocol of the reported results, exact gap to Bayes-optimal
   report.py         # tables and figures from a directory of runs (l2e-report)
   paper.mplstyle    # matplotlib style for paper figures
 conf/               # Hydra configs
@@ -103,7 +104,14 @@ conf/               # Hydra configs
   env/              # one YAML per environment
   agent/            # one YAML per agent
   model/            # one YAML per recurrent core of the RL2 network
-scripts/            # standalone scripts, e.g. grid_search.py (tune the baselines' hyperparameters)
+scripts/            # one script per result of the report, in the order they run
+  grid_search.py          # tune the baselines on validation tasks (plot_grid_search.py: its figures)
+  rl2_sweep.py            # train a grid of RL2 runs
+  rl2_study.py            # test every run of a study (plot_rl2_study.py: learning, budget, ablation)
+  eval_main_table.py      # main table, cumulative regret, exact gaps
+  eval_generalization.py  # prior shift, horizon shift, 3 arms
+  probe_hidden_state.py   # what the RL2 memory encodes
+  benchmark_compute.py    # offline and online cost
 tests/              # pytest tests
 outputs/, multirun/ # Hydra run outputs (not committed)
 pyproject.toml      # project metadata and dependencies
@@ -200,21 +208,77 @@ Subclass `POMDP`, and add a YAML in `conf/env/` (see `bandit.yaml`, with `seed: 
 - **Baselines (done):** random, fixed arm, epsilon-greedy, UCB1, Thompson sampling and the oracle in `agents.py`, run all at once with `conf/baselines.yaml`.
 - **Exact Bayes-optimal policy (done, `agent=bayes_optimal`):** in `dp.py`. `BanditBeliefMDP` is the belief MDP of the bandit (state = counts `(w0, l0, w1, l1)`, win probability = posterior mean), `backward_induction` solves any finite-horizon `MDP` over its reachable states, and `BayesOptimalBanditAgent` solves once, tracks its counts in `update` and looks up its action in `act`. It plays in the regular `BernoulliBandit`, so it is evaluated on the same `theta`s as everyone else. The solve takes 0.02 s for H = 20 (10,626 states), 0.7 s for H = 50, 12 s for H = 100 (4.6M states).
 - **RL² agent (done, `agent=rl2`):** see "Training RL²" below.
+- **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
 
 ### Training RL²
 
 ```bash
-uv run l2e-train                                   # GRU, H = 20: ~45 s on a Mac GPU (mps), ~70 s on CPU
+uv run l2e-train                                   # GRU, H = 20: ~3 min on a Mac GPU (mps), ~8 min on CPU
 uv run l2e-train model=lstm env.horizon=50 updates=10000
-uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt   # evaluate like any agent
+uv run l2e agent=rl2 agent.checkpoint=outputs/train/<run>/model.pt agent.greedy=true   # evaluate like any agent
 ```
 
 The network ([rl2.py](src/l2e/rl2.py)) is a recurrent core with a policy head and a value head. At each step it reads the previous action (one-hot), the previous payout and the time `t / H`, so its hidden state is its only memory of the game. The core is picked by config (`conf/model/gru.yaml`, `lstm.yaml`): any module with `hidden_size`, `initial_state` and `forward(x, state)` works.
 
-[train.py](src/l2e/train.py) trains it with A2C (advantage actor-critic with GAE and an entropy bonus annealed to 0) on `BatchedBandit`, which plays a whole batch of games at once in torch. Every game of every batch gets a new `theta` from the prior, so the network has to learn how to explore rather than which arm is good. The network reads the sampled payouts, but by default (`expected_reward: true`) the loss uses the expected reward `theta[a]`, which the simulator knows: the gradient is the same on average, with less variance.
+[train.py](src/l2e/train.py) trains it with A2C (advantage actor-critic with GAE and an entropy bonus annealed to 0) on `BatchedBandit`, which plays a whole batch of games at once in torch. Every game of every batch gets a new `theta` from the prior, so the network has to learn how to explore rather than which arm is good. The network reads the sampled payouts, and by default (`expected_reward: false`) so does the loss: plain RL², with no information the agent could not have. `expected_reward=true` makes the loss use the expected reward `theta[a]` instead, which the simulator knows: the gradient is the same on average, with less variance. In the H = 20 study it made no measurable difference (same learning curve and final regret).
 
-Every `val_every` updates the policy plays the same validation games (`val_task_seed: 1`, the tasks of `grid_search.py`, with fixed payouts and action samples), and the checkpoint with the lowest validation pseudo-regret is saved as `model.pt`, with the full config. `train_log.csv` has the learning curve. Report results on `task_seed: 0`, as for the baselines.
-- **Another environment, e.g. exploring a room:** in its own file. Two things will need to change. `reset` should return an initial observation (the starting position). And `evaluate` needs a "trial" of several episodes in the same task, where the agent's memory is reset per task, not per episode.
+Every `val_every` updates the greedy and the sampled policy play the same validation games (`val_task_seed: 1`, the tasks of `grid_search.py`, with fixed payouts and action samples), and the checkpoint with the lowest validation pseudo-regret of the greedy policy (`greedy: true`) is saved as `model.pt`, with the full config. The greedy policy is the better one (see the study below), so evaluate with `agent.greedy=true`. `train_log.csv` has the learning curve. Report results on `task_seed: 0`, as for the baselines.
+
+### RL² study (H = 20)
+
+```bash
+D=multirun/<date>_rl2_h20
+uv run python scripts/rl2_sweep.py $D --expected-reward true      # 27 training runs, resumable
+uv run python scripts/rl2_sweep.py $D --batch-size 1024 8192 --updates 6000 --expected-reward false
+uv run python scripts/rl2_study.py $D --episodes 100000           # test every checkpoint
+uv run python scripts/plot_rl2_study.py $D                        # figures/
+```
+
+The sweep trains batch size {1024, 4096, 8192} × updates {3000, 6000, 12000} × 3 seeds with `expected_reward=true` (the default at the time), and the ablation `expected_reward=false` at 6000 updates, batch 1024 and 8192. Other horizons: `rl2_sweep.py <dir> --batch-size 8192 --updates 6000 12000 24000 -- env.horizon=50`. `rl2_study.py` tests every checkpoint on 100,000 games of `task_seed: 0` with the protocol of the baselines, and pairs each game with Bayes-optimal and tuned UCB1, which plays the same games: these paired gaps are about 3 times more precise than a difference of two regrets. Results (`summary.md`: mean ± sd over 3 seeds; the exact gap is explained under "Results of the report"):
+
+- Greedy RL² at the default (batch 8192, 6000 updates, payout) is 0.0033 ± 0.0005 above Bayes-optimal, 3 times closer than tuned UCB1 (0.0106) and far from Thompson sampling (0.499), for a Bayes-optimal regret of 0.90.
+- 3000 updates are too few whatever the batch: at 24.6M games, batch 8192 × 3000 updates gives 0.0076 and batch 4096 × 6000 updates 0.0038. From 6000 updates on, the gap goes down with the number of games: 0.005 at 6 to 12M games, 0.003 to 0.004 at 25 to 50M, 0.0024 at 98M. A large batch is faster per game on a GPU (Mac, alone: 77k, 225k and 312k games/s at batch 1024, 4096 and 8192), hence the default.
+- The greedy policy is always better than the sampled one (0.91 against 0.92 to 1.04), and much more stable across seeds.
+- Training on the expected reward made no significant difference: 0.0030 ± 0.0013 against 0.0033 ± 0.0005 with the payout at batch 8192, 0.0054 ± 0.0010 against 0.0081 ± 0.0029 at batch 1024.
+- The training times written by the runs are not comparable: 5 runs shared the GPU, and the machine went to sleep during the sweep. `benchmark_compute.py` measures them alone.
+
+Same study at H = 50 and 100 (batch 8192, 6000 / 12000 / 24000 updates, payout):
+
+- H = 50: RL² needs 24000 updates (197M games) to beat tuned UCB1: 0.028 ± 0.005 against 0.043 (Thompson 0.79). With 12000 updates it is tied (0.044 ± 0.018).
+- H = 100: training is unstable. After 10M games, the validation regret of every seed keeps jumping between 1.9 and 8 to 14, and is above 3 at 14 to 29% of the validations (`figures/rl2_learning.png`), and the best checkpoint is 0.18 to 0.25 above Bayes-optimal, twice the gap of tuned UCB1 (0.097). A lower learning rate or a wider GRU does not fix it (one seed, 12000 updates, `multirun/2026-11-30_h100_diag`): with lr 3e-4 the best validation regret is 1.99 (1.96 to 1.98 by default), and a GRU of 128 reaches 1.91 at update 2400, then diverges (2.71 at the end). Tuned UCB1 is at 1.84 on these games.
+
+### Results of the report
+
+All the reported numbers follow one protocol ([protocol.py](src/l2e/protocol.py)): test tasks from `task_seed: 0`, seeds 0, 1, 2 (simulator and agents), every agent on the same games, baselines at the hyperparameters of the grid search, and RL² at the config of its study with the lowest validation regret (`best_runs`), never picked on the test tasks.
+
+The gap to Bayes-optimal is measured exactly (`advantages`): along the games of a policy, the Bayes-optimal advantage `max Q*(s, .) - Q*(s, a)` of each action, from the solved belief MDP, sums to its expected regret above Bayes-optimal (performance difference lemma). This holds for any policy that acts on its history, including random ones. It has no payout noise, so it is about 10 times more precise than the difference of two measured regrets: at H = 20 the paired regret difference of RL² is 0.010 ± 0.005 on 100,000 games, its exact gap 0.0033 ± 0.0004 on 30,000.
+
+```bash
+uv run python scripts/grid_search.py --out multirun/grid_search/grid_search.csv          # baselines, 2 arms
+uv run python scripts/grid_search.py --arms 3 --horizons 20 50 --max-epsilon 1 --out multirun/grid_search/grid_search_k3.csv
+uv run python scripts/eval_main_table.py         # all agents at H = 20, 50, 100: table, cumulative regret, exact gaps
+uv run python scripts/eval_generalization.py     # prior shift, horizon shift, 3 arms
+uv run python scripts/probe_hidden_state.py      # what the RL² memory encodes
+uv run python scripts/benchmark_compute.py       # offline and online cost (on an idle machine)
+```
+
+They write to `final_submission/figures/` (`--out` to change it). The RL² runs they read are trained by `rl2_sweep.py` (see the docstrings for the directories).
+
+Results (30,000 test games per setting; ± is a 95% CI over games unless stated):
+
+- **Main table** (`results.md`, `gaps.csv`, `cumulative.pdf`). Exact gap to Bayes-optimal:
+
+  | H | RL² | UCB1 (tuned) | ε-greedy (tuned) | Thompson | Bayes-optimal regret |
+  |---|---|---|---|---|---|
+  | 20 | **0.0033 ± 0.0001** | 0.0107 ± 0.0003 | 0.109 | 0.50 | 0.90 |
+  | 50 | **0.029 ± 0.001** | 0.043 ± 0.001 | 0.39 | 0.79 | 1.35 |
+  | 100 | 0.212 ± 0.006 | **0.098 ± 0.002** | 0.86 | 1.04 | 1.77 |
+
+- **Prior shift, H = 20** (`prior_shift.pdf`, `prior_shift.csv`). RL² trained on Beta(1,1) plays like the Bayes-optimal agent of its training prior, a little worse: 0.072 against 0.064 on Beta(1,5), 0.106 / 0.093 on Beta(5,1), 0.020 / 0.019 on Beta(5,5), 0.013 / 0.008 on Beta(.5,.5). On the decisions where the Bayes agents of the true and of the training prior strictly disagree (2 to 15% of the decisions), it follows the training prior 72 to 99.6% of the time; RL² retrained on the test prior follows the true prior 82 to 98% of the time, and is 0.002 to 0.006 above it. On Beta(2,1)/Beta(1,2), the tie-break matters: greedy RL² always starts with arm 1, any first pull is optimal under Beta(1,1), and that first pull alone costs 0.30. Its gap (0.53) lies between the training-prior Bayes agent that starts with arm 0 (0.28) and the one that starts with arm 1, like RL² (0.61).
+- **Horizon shift** (`generalization.csv`). RL² trained at H = 20 (it reads t / H) is 0.006 above Bayes-optimal at H = 10, 0.060 at H = 50 (0.029 when trained at H = 50, UCB1 0.043), 0.24 at H = 100 (0.21 trained at H = 100, UCB1 0.098).
+- **3 arms**: at H = 20, RL² is 0.016 above Bayes-optimal, UCB1 0.022, ε-greedy 0.20, Thompson 0.92. At H = 50 the belief MDP (32M states) is above the 5M states we let our dict-based solver take: RL² and UCB1 are tied (regret 2.334 against 2.346, paired difference -0.012 ± 0.032).
+- **What the memory encodes, H = 20** (`probe_r2.pdf`, `probe_pca.pdf`, `probe_results.csv`; mean of the 3 seeds). Linear probes, R² within time steps, RL² / untrained network on the same games / last 3 transitions: counts 0.992 / 0.982 / 0.647, posterior means 0.997 / 0.973 / 0.771, Bayes Q-gap 0.996 / 0.970 / 0.891 (memories whitened: with raw features, the ridge hides what the untrained network keeps in low-variance directions, and it falls to 0.90 on the counts). A random GRU already holds the history (the reservoir effect of Mikulik et al. 2020); training puts the belief in a few directions: the Q-gap is read from 1 principal component with R² 0.90 (untrained 0.75), from 4 with 0.98 (0.76). The policy is nearly a function of the counts, whatever their order: they explain 99.7% of the within-time variance of the logit gap (untrained 92 to 97%). RL² departs from Bayes-optimal on 1.8% of its decisions (98.1% agreement where Bayes-optimal is not tied), 72% of them near-ties (|ΔQ| < 0.01) that make 32% of its loss.
+- **Cost** (`compute_*.csv`, Mac alone). Backward induction: 10,626 / 316k / 4.6M belief states and 0.02 / 0.7 / 12 s for 2 arms at H = 20 / 50 / 100, 230k states and 0.65 s for 3 arms at H = 20. The states grow as C(H + 2K, 2K): 3 arms at H = 100 have 1.7 billion, 4 arms 352 billion (15 days at the same speed per state). RL² training at batch 8192 takes 28 / 62 / 124 ms per update at H = 20 / 50 / 100, the same with 3 arms: 2.8 min for the H = 20 config, 25 min at H = 50 (24000 updates). Per decision, on one CPU thread: Bayes-optimal (table lookup) 0.5 µs, UCB1 2.4 µs, RL² 22 µs.
 
 ### Reproducibility
 
