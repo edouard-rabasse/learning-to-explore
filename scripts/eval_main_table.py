@@ -2,8 +2,8 @@
 
     uv run python scripts/eval_main_table.py --out final_submission/figures
 
-Protocol (l2e.protocol): task_seed 0, seeds 0, 1, 2 with --episodes games each, so 30,000 games per
-horizon by default, and every agent plays the same games. The baselines use the hyperparameters
+Protocol (l2e.protocol): task_seed 0, seeds 0, 1, 2 replay the same --episodes tasks, so 30,000 games
+per horizon by default, and every agent plays the same games. Intervals are over the tasks. The baselines use the hyperparameters
 with the lowest validation regret in the grid search (task_seed 1). RL2 uses, at each horizon, the
 config of its study with the lowest validation regret, the run of training seed i playing seed i.
 Writes results.md, results.tex, cumulative.pdf/.png, and gaps.csv: the exact expected regret of
@@ -31,7 +31,17 @@ from l2e.agents import (
 from l2e.bandit import BernoulliBandit
 from l2e.dp import BayesOptimalBanditAgent
 from l2e.evaluate import derive_seeds, evaluate
-from l2e.protocol import BayesQ, advantages, best_runs, counts_before, mean_ci, play_recorded, rl2_games, tasks
+from l2e.protocol import (
+    BayesQ,
+    advantages,
+    best_runs,
+    counts_before,
+    mean_ci,
+    play_recorded,
+    rl2_games,
+    seed_means,
+    tasks,
+)
 from l2e.report import STYLE, Run, aggregate, latex_table, markdown_table, plot_curves, save
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -99,11 +109,13 @@ def main():
     (args.out / "results.tex").write_text(latex_table(table, "oracle") + "\n")
     with (args.out / "gaps.csv").open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["horizon", "agent", "games", "gap_exact", "gap_exact_ci"])
+        writer.writerow(["horizon", "agent", "games", "gap_exact", "gap_exact_ci", "seed_gaps_exact"])
+        n = len(args.seeds)
         for h, (_, gaps) in results.items():
             for name, gap in gaps.items():
-                writer.writerow([h, name, len(gap), *mean_ci(gap)])
-                print(f"H={h} {name:18s} exact gap to Bayes-optimal {mean_ci(gap)[0]:+.4f} ± {mean_ci(gap)[1]:.4f}")
+                mean, ci = mean_ci(gap, n)
+                writer.writerow([h, name, len(gap), mean, ci, seed_means(gap, n)])
+                print(f"H={h} {name:18s} exact gap to Bayes-optimal {mean:+.4f} ± {ci:.4f} (seeds {seed_means(gap, n)})")
 
     plt.style.use(STYLE)
     save(plot_curves(table, "oracle", ["random", "fixed"], args.width), args.out / "cumulative")

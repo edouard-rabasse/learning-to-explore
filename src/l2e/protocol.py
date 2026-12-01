@@ -3,6 +3,7 @@
 Tasks are drawn from the prior with task_seed 0 (validation and tuning use task_seed 1). Seed s
 gives the simulator's and the agents' seeds (derive_seeds), and every agent plays the same tasks
 with the same payout draws, so regrets pair game by game with the oracle and with each other.
+The seeds replay the same tasks, so intervals are over tasks: a task's replicates are averaged first.
 """
 
 from collections import defaultdict
@@ -27,9 +28,16 @@ def tasks(alphas, betas, horizon, n, task_seed=0) -> np.ndarray:
     return np.stack([bandit.sample_initial_state(rng) for _ in range(n)])
 
 
-def mean_ci(x) -> tuple[float, float]:
-    x = np.asarray(x, dtype=float)
+def mean_ci(x, replicates=1) -> tuple[float, float]:
+    """Mean and 95% CI of per-game values. x holds `replicates` replicates of the same tasks, one after
+    the other: they are correlated, so each task is averaged over its replicates before the CI."""
+    x = np.asarray(x, dtype=float).reshape(replicates, -1).mean(0)
     return float(x.mean()), float(Z * x.std(ddof=1) / np.sqrt(len(x)))
+
+
+def seed_means(x, replicates) -> str:
+    """The mean of each replicate (seed), e.g. '0.0033;0.0028;0.0037': for RL2, the spread over training seeds."""
+    return ";".join(f"{m:.4g}" for m in np.asarray(x, dtype=float).reshape(replicates, -1).mean(1))
 
 
 def total_rewards(agent: Agent, alphas, betas, horizon, theta, env_seed) -> np.ndarray:

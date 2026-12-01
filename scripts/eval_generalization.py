@@ -15,7 +15,8 @@
     MDP has 32M states), tuned UCB1 and epsilon-greedy, and Thompson sampling.
 
 Every agent plays the same games (protocol.py): 3 seeds x --episodes games per setting, and
-regrets are paired with the oracle and with the reference agent of the setting.
+regrets are paired with the oracle and with the reference agent of the setting. The seeds replay the
+same tasks, so intervals are over tasks.
 Writes generalization.csv, prior_shift.csv (decision analysis) and prior_shift.pdf/.png.
 """
 
@@ -40,6 +41,7 @@ from l2e.protocol import (
     oracle_rewards,
     play_recorded,
     rl2_games,
+    seed_means,
     tasks,
     ties,
 )
@@ -111,17 +113,22 @@ def play_setting(prior, horizon, agents: dict, rl2: dict, seeds, episodes) -> di
     return {name: tuple(map(np.concatenate, zip(*runs))) for name, runs in played.items()}
 
 
-def rows_of(experiment, setting, results, reference, bayes_q=None) -> list[dict]:
+def rows_of(experiment, setting, results, reference, replicates, bayes_q=None) -> list[dict]:
     """Regret, paired gap to the reference, and, with the Q-values of the Bayes-optimal agent of the
-    true prior, the exact gap to it (protocol.advantages)."""
+    true prior, the exact gap to it (protocol.advantages). The games are `replicates` replicates of the
+    same tasks (play_setting), and intervals are over tasks."""
     rows = []
     for name, (regret, actions, payouts) in results.items():
-        mean, ci = mean_ci(regret)
-        gap, gap_ci = mean_ci(regret - results[reference][0]) if reference in results else (np.nan, np.nan)
-        exact, exact_ci = (mean_ci(advantages(bayes_q(counts_before(actions, payouts, len(bayes_q.mdp.actions))), actions).sum(1))
-                           if bayes_q else (np.nan, np.nan))
+        mean, ci = mean_ci(regret, replicates)
+        gap, gap_ci = (mean_ci(regret - results[reference][0], replicates) if reference in results
+                       else (np.nan, np.nan))
+        exact, exact_ci, seeds = np.nan, np.nan, ""
+        if bayes_q:
+            loss = advantages(bayes_q(counts_before(actions, payouts, len(bayes_q.mdp.actions))), actions).sum(1)
+            (exact, exact_ci), seeds = mean_ci(loss, replicates), seed_means(loss, replicates)
         rows.append({"experiment": experiment, "setting": setting, "agent": name, "regret": mean, "ci": ci,
-                     "reference": reference, "gap": gap, "gap_ci": gap_ci, "gap_exact": exact, "gap_exact_ci": exact_ci})
+                     "reference": reference, "gap": gap, "gap_ci": gap_ci, "gap_exact": exact, "gap_exact_ci": exact_ci,
+                     "seed_gaps_exact": seeds})
         print(f"  {setting:12s} {name:28s} regret {mean:.3f} ± {ci:.3f}   gap to {reference} {gap:+.3f} ± {gap_ci:.3f}"
               + (f"   exact {exact:+.4f} ± {exact_ci:.4f}" if bayes_q else ""))
     return rows
@@ -163,7 +170,7 @@ def prior_shift(seeds, episodes) -> tuple[list[dict], list[dict]]:
                 rl2["rl2_retrained"] = retrained
         results = play_setting(prior, 20, agents, rl2, seeds, episodes)
         q_true = BayesQ(*prior, 20)
-        rows += rows_of("prior_shift", name, results, "bayes_true", q_true)
+        rows += rows_of("prior_shift", name, results, "bayes_true", len(seeds), q_true)
         for agent, (_, actions, payouts) in results.items():
             if agent != "bayes_true" and name != "uniform":
                 a = {"prior": name, "agent": agent, **decisions(actions, payouts, q_true, q_train)}
@@ -186,7 +193,7 @@ def horizon_shift(seeds, episodes, tuned) -> list[dict]:
         if horizon in STUDIES and (trained := try_best_runs(STUDIES[horizon])):
             rl2[f"rl2_trained_H{horizon}"] = trained
         rows += rows_of("horizon_shift", f"H={horizon}", play_setting(TRAIN_PRIOR, horizon, agents, rl2, seeds, episodes),
-                        "bayes_optimal", BayesQ(*TRAIN_PRIOR, horizon))
+                        "bayes_optimal", len(seeds), BayesQ(*TRAIN_PRIOR, horizon))
     return rows
 
 
@@ -205,7 +212,7 @@ def three_arms(seeds, episodes, tuned) -> list[dict]:
             agents["bayes_optimal"] = lambda _, b=bayes: b
         rl2 = {"rl2": runs} if (runs := try_best_runs(study)) else {}
         rows += rows_of("three_arms", f"K=3, H={horizon}", play_setting(prior, horizon, agents, rl2, seeds, episodes),
-                        "bayes_optimal" if solvable else "ucb1", BayesQ(*prior, horizon) if solvable else None)
+                        "bayes_optimal" if solvable else "ucb1", len(seeds), BayesQ(*prior, horizon) if solvable else None)
     return rows
 
 

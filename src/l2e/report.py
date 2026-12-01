@@ -72,21 +72,30 @@ def load_runs(root: Path) -> list[Run]:
 
 
 def aggregate(runs: list[Run], reference: str) -> dict[tuple, dict[str, Result]]:
-    """{setting: {agent: Result}}, episodes pooled over seeds."""
+    """{setting: {agent: Result}}, episodes pooled over seeds (see pool)."""
     refs = {(r.setting, r.seeds): r.rewards for r in runs if r.agent == reference}
     pooled = defaultdict(lambda: defaultdict(list))
     for r in runs:
         ref = refs.get((r.setting, r.seeds))
-        pooled[r.setting][r.agent].append((r.rewards, None if ref is None else ref - r.rewards))
+        pooled[r.setting][r.agent].append((r.rewards, None if ref is None else ref - r.rewards, r.seeds[-1]))
 
     results = {}
     for setting in sorted(pooled, key=sort_key):
         results[setting] = {}
         for agent in sorted(pooled[setting], key=agent_order):
-            rewards, regrets = zip(*pooled[setting][agent])
-            regret = None if any(g is None for g in regrets) else np.concatenate(regrets)
-            results[setting][agent] = Result(np.concatenate(rewards), regret)
+            rewards, regrets, task_seeds = zip(*pooled[setting][agent])
+            regret = None if any(g is None for g in regrets) else pool(regrets, task_seeds)
+            results[setting][agent] = Result(pool(rewards, task_seeds), regret)
     return results
+
+
+def pool(episodes, task_seeds) -> np.ndarray:
+    """Runs with the same task_seed replay the same tasks: they are averaged task by task, as the
+    replicates of a task are correlated, so that confidence intervals are over independent tasks."""
+    groups = defaultdict(list)
+    for x, task_seed in zip(episodes, task_seeds):
+        groups[task_seed].append(x)
+    return np.concatenate([np.mean(g, axis=0) for g in groups.values()])
 
 
 def sort_key(setting):
